@@ -10,11 +10,12 @@ export default tseslint.config(
       'server/**',
       'src/**',
       'test/**',
+      'apps/web/public/**',
     ],
   },
   ...tseslint.configs.recommended,
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
       parserOptions: {
         projectService: true,
@@ -43,7 +44,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/api/tests/**/*.ts'],
+    files: ['apps/api/tests/**/*.ts', 'apps/web/tests/**/*.ts'],
     rules: {
       'no-console': 'off',
     },

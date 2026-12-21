@@ -1,0 +1,142 @@
+@import 'tailwindcss';
+
+/* Map root color-scheme to the <meta name="color-scheme"> element so CSS follows overrides */
+:root {
+  color-scheme: light dark;
+
+  /* Core brand palette */
+  --navy: #081632;
+  --navy-deep: #050d20;
+  --navy-elevated: #102447;
+  --accent: #c5f64a;
+  --live: #e11d48;
+
+  /* Light theme defaults */
+  --background: #f3f5f9;
+  --surface: #ffffff;
+  --surface-muted: #f7f9fc;
+  --surface-hover: #eef2f7;
+  --header-bg: rgba(255, 255, 255, 0.92);
+  --primary: #155eef;
+  --primary-hover: #004eeb;
+  --primary-soft: #eff5ff;
+  --primary-contrast: #ffffff;
+  --text-primary: #101828;
+  --text-secondary: #475467;
+  --text-muted: #667085;
+  --border: #e4e7ec;
+  --border-strong: #d0d5dd;
+  --success: #067647;
+  --success-soft: #ecfdf3;
+  --success-border: #abefc6;
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+  --danger-border: #fecdca;
+  --warning: #b54708;
+  --warning-soft: #fffaeb;
+  --warning-border: #fedf89;
+  --focus-ring: #155eef;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 8px 24px -8px rgba(8, 22, 50, 0.12), 0 2px 6px rgba(8, 22, 50, 0.05);
+  --shadow-scoreboard: 0 22px 48px -18px rgba(5, 13, 32, 0.42), 0 4px 12px rgba(5, 13, 32, 0.18);
+  --skeleton-base: #e7ecf3;
+  --skeleton-highlight: #f4f6fa;
+  --scrollbar-track: #e9edf4;
+  --scrollbar-thumb: #98a2b3;
+
+  /* Team identity accents (for scoreboard on dark navy) */
+  --team-india: #3b82f6;
+  --team-india-secondary: #ff9933;
+  --team-australia: #facc15;
+  --team-australia-secondary: #16a34a;
+
+  /* Font families */
+  --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Barlow Condensed', 'Inter Variable', system-ui, sans-serif;
+
+  /* Radii */
+  --radius-control: 10px;
+  --radius-surface: 14px;
+  --radius-scoreboard: 20px;
+
+  /* Layout */
+  --container-max: 1200px;
+  --header-height: 68px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --background: #07101f;
+    --surface: #0f1b2e;
+    --surface-muted: #152238;
+    --surface-hover: #1c2c47;
+    --header-bg: rgba(9, 19, 36, 0.9);
+    --primary: #528bff;
+    --primary-hover: #6fa0ff;
+    --primary-soft: rgba(82, 139, 255, 0.14);
+    --primary-contrast: #050d20;
+    --text-primary: #f8fafc;
+    --text-secondary: #b8c5d9;
+    --text-muted: #94a3b8;
+    --border: #25334a;
+    --border-strong: #334563;
+    --success: #47cd89;
+    --success-soft: rgba(18, 183, 106, 0.14);
+    --success-border: rgba(71, 205, 137, 0.35);
+    --danger: #f97066;
+    --danger-soft: rgba(240, 68, 56, 0.14);
+    --danger-border: rgba(249, 112, 102, 0.35);
+    --warning: #fdb022;
+    --warning-soft: rgba(247, 144, 9, 0.14);
+    --warning-border: rgba(253, 176, 34, 0.35);
+    --focus-ring: #c5f64a;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-md: 0 12px 28px -10px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.28);
+    --shadow-scoreboard: 0 26px 56px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(148, 163, 184, 0.12);
+    --skeleton-base: #16243b;
+    --skeleton-highlight: #1f314f;
+    --scrollbar-track: #0b1629;
+    --scrollbar-thumb: #3b4f6e;
+  }
+}
+
+:root[data-theme='dark'],
+:root:has(> head > meta[name='color-scheme'][content='dark']) {
+  color-scheme: dark;
+  --background: #07101f;
+  --surface: #0f1b2e;
+  --surface-muted: #152238;
+  --surface-hover: #1c2c47;
+  --header-bg: rgba(9, 19, 36, 0.9);
+  --primary: #528bff;
+  --primary-hover: #6fa0ff;
+  --primary-soft: rgba(82, 139, 255, 0.14);
+  --primary-contrast: #050d20;
+  --text-primary: #f8fafc;
+  --text-secondary: #b8c5d9;
+  --text-muted: #94a3b8;
+  --border: #25334a;
+  --border-strong: #334563;
+  --success: #47cd89;
+  --success-soft: rgba(18, 183, 106, 0.14);
+  --success-border: rgba(71, 205, 137, 0.35);
+  --danger: #f97066;
+  --danger-soft: rgba(240, 68, 56, 0.14);
+  --danger-border: rgba(249, 112, 102, 0.35);
+  --warning: #fdb022;
+  --warning-soft: rgba(247, 144, 9, 0.14);
+  --warning-border: rgba(253, 176, 34, 0.35);
+  --focus-ring: #c5f64a;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 12px 28px -10px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.28);
+  --shadow-scoreboard: 0 26px 56px -18px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(148, 163, 184, 0.12);
+  --skeleton-base: #16243b;
+  --skeleton-highlight: #1f314f;
+  --scrollbar-track: #0b1629;
+  --scrollbar-thumb: #3b4f6e;
+}
+
+:root[data-theme='light'],
+:root:has(> head > meta[name='color-scheme'][content='light']) {
+  color-scheme: light;
+}
