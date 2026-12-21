@@ -4,7 +4,7 @@ This root-level overview summarizes the **implemented Day 1 architecture** of Kr
 
 ## System Overview
 
-In production, a single Express 5 HTTP server serves both the REST API (`/api/*`) and the compiled React single-page application (`apps/web/dist`) from the same origin, backed by a private PostgreSQL 16 database.
+In production, a single Express 5 HTTP server serves both the REST API (`/api/*`) and the compiled React single-page application (`apps/web/dist`) from the same origin, backed by a private PostgreSQL 18 database on Railway. Local Docker Compose uses PostgreSQL 16.
 
 ```mermaid
 flowchart TB
@@ -17,7 +17,7 @@ flowchart TB
     Err["Centralized JSON error handler"]
   end
   Server --> App
-  API -->|"pg Pool (max 15, parameterized SQL)"| PG["PostgreSQL 16 (Private Network)"]
+  API -->|"pg Pool (max 15, parameterized SQL)"| PG["PostgreSQL 18 (Private Network)"]
   Server -.->|"Reserved path: /ws (JSON 404 today)"| WS["Future WebSocket Server (Day 2)"]
 ```
 
@@ -40,7 +40,7 @@ flowchart TB
 2. **Authentication & authorization:**
    - Signup (`POST /api/auth/signup`) strips unknown fields (including `role`), hashes passwords with Argon2id (`64 MiB`, `timeCost: 3`, `parallelism: 4`), forces `role = 'fan'`, and relies on PostgreSQL `UNIQUE (email)` (`23505` → `409`) for concurrent safety.
    - Login (`POST /api/auth/login`) returns identical `401 INVALID_CREDENTIALS` responses for unknown emails and wrong passwords.
-   - JWTs use `HS256` with explicit algorithm pinning (`algorithms: ['HS256']`) and numeric-second `exp` validated at startup.
+   - At startup, `loadAppConfig()` validates `JWT_EXPIRES_IN` and converts the duration to seconds. The signer uses that duration to set each token’s expiration time (`exp`). On every protected request, `verifyAccessToken()` checks the signature using only `HS256` and rejects expired tokens.
    - `authenticate` re-queries `users` in PostgreSQL on every protected request so deleted users and role changes take effect immediately; `requireRole('admin')` enforces RBAC server-side (`401` guest, `403` fan, `200` admin).
 3. **Frontend session & reliability:**
    - Bearer JWT is stored in `sessionStorage` (`krikbuzz_auth_token`) + React memory (never `localStorage`).

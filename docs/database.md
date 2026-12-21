@@ -1,6 +1,6 @@
 # Krikbuzz Live — Database Schema
 
-PostgreSQL 16 stores all persistent state. Schema changes are managed through versioned SQL files in `database/migrations/` and applied by `apps/api/src/db/migrate.ts`.
+Railway runs PostgreSQL 18 in production. Local Docker Compose runs PostgreSQL 16. Schema changes are managed through versioned SQL files in `database/migrations/` and applied by `apps/api/src/db/migrate.ts`.
 
 ## Entity Relationship Diagram
 

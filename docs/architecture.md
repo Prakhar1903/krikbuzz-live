@@ -16,7 +16,7 @@ flowchart TB
     Err["Central error handler"]
   end
   Express --> ExpressApp
-  API -->|"pg Pool (max 15)"| PG["PostgreSQL 16 (Private Network)"]
+  API -->|"pg Pool (max 15)"| PG["PostgreSQL 18 (Private Network)"]
   Express -.->|"Reserved path: /ws (JSON 404 today)"| WS["Future WebSocket Upgrade (Day 2)"]
 ```
 

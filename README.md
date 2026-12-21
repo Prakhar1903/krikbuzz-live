@@ -45,7 +45,7 @@ A mobile-first cricket match centre designed for live scoring, real-time fan eng
 | Routing & icons       | React Router DOM, Lucide React                                    | Client-side navigation and crisp vector icons      |
 | Typography            | Inter Variable, Barlow Condensed (`@fontsource`)                  | Self-hosted UI and broadcast scoreboard fonts      |
 | Backend               | Node.js >= 22.15, Express 5, TypeScript (strict)                  | REST API and same-origin production static server  |
-| Database              | PostgreSQL 16, `pg` (node-postgres)                               | Relational storage with parameterized SQL          |
+| Database              | PostgreSQL 18 (Railway), 16 (Docker Compose), `pg`                | Relational storage with parameterized SQL          |
 | Validation & security | Zod, Argon2id, `jsonwebtoken`, Helmet, CORS, `express-rate-limit` | Input validation, auth, headers, and rate limiting |
 | Logging & testing     | Pino, `pino-http`, Vitest, Supertest                              | Redacted structured logs and integration tests     |
 | Containers & hosting  | Docker, Docker Compose, Railway                                   | Reproducible local/prod runtime and HTTPS hosting  |
@@ -192,7 +192,8 @@ The admin account is provisioned non-interactively via `npm run admin:seed` (als
   ADMIN_EMAIL=admin.local@example.com
   ADMIN_PASSWORD=<8-to-128-char-password>
   ```
-- **Live evaluation (Railway):** Dedicated administrator test credentials for the deployed URL are configured exclusively in Railway service variables and shared privately outside Git (never committed here). Sign in at [https://krikbuzz-api-production.up.railway.app/login](https://krikbuzz-api-production.up.railway.app/login) and navigate to `/admin` to verify real backend runtime status.
+- **Live evaluation:** If you have dedicated admin credentials, [sign in](https://krikbuzz-api-production.up.railway.app/login) and open the [admin panel](https://krikbuzz-api-production.up.railway.app/admin) to check service and database status.
+- **Without live admin credentials:** Use the local seed above to test admin access. On the live site, you can verify that a fan sees **Access denied**. If live admin access is required, request it from the project owner through a private channel. Keep credentials out of public issues and commits.
 
 ## Testing
 
