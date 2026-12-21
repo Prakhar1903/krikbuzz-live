@@ -8,47 +8,47 @@ A mobile-first cricket match centre designed for live scoring, real-time fan eng
 
 ## Screenshots
 
-| Match Centre (Desktop Light) | Match Centre (Desktop Dark) |
-| --- | --- |
+| Match Centre (Desktop Light)                                       | Match Centre (Desktop Dark)                                      |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
 | ![Match Centre desktop light theme](docs/assets/desktop-light.png) | ![Match Centre desktop dark theme](docs/assets/desktop-dark.png) |
 
-| Match Centre (Mobile) | Sign In (Desktop Split Layout) |
-| --- | --- |
+| Match Centre (Mobile)                                            | Sign In (Desktop Split Layout)                         |
+| ---------------------------------------------------------------- | ------------------------------------------------------ |
 | ![Match Centre mobile light theme](docs/assets/mobile-light.png) | ![Sign in page desktop](docs/assets/desktop-login.png) |
 
 ## Feature Status
 
-| Area | Status | Notes |
-| --- | --- | --- |
-| Authentication (signup, login, logout, session restore) | Implemented | Argon2id + HS256 JWT Bearer (`sessionStorage`) |
-| Fan & admin role-based authorization | Implemented | Re-checked against PostgreSQL on every protected request |
-| PostgreSQL schema, migrations, & idempotent seeds | Implemented | `users`, `matches`, `match_cycles`, `balls` with advisory locking |
-| Responsive Match Centre & scoreboard foundation | Implemented | Real `/api/matches` data (`demo`: India vs Australia, T20) |
-| Brand identity, light/dark themes, CSP-safe init | Implemented | Custom SVG logo, stadium WebP assets, `color-scheme` toggle |
-| Account page & protected Admin status page | Implemented | Real backend runtime metrics; guest/fan blocked |
-| Offline detection & automatic reconnect recovery | Implemented | Re-fetches failed match & session requests on `online` |
-| Production Express static serving & Dockerfile | Implemented | Same-origin API + SPA fallback + non-root container |
-| Railway production deployment | Implemented | HTTPS live app + private PostgreSQL |
-| Cricket simulator & WebSocket broadcasting | Planned (Day 2) | 1 delivery every 2.5s, atomic `seq`, replay on reconnect |
-| Over predictions, leaderboard, & fan chat | Planned (Day 3) | Server-side locking, AI moderation |
-| AI commentary & Ask the Match | Planned (Day 4) | Grounded in backend-computed stats |
-| Redis Pub/Sub horizontal scaling | Planned (Day 5) | Two backend replicas + coordinated simulator |
-| Offline PWA, notifications, voice, & SVG analytics | Planned (Day 6) | Wagon wheel, pitch map, Manhattan, Worm |
-| Optional lightweight 3D trajectory replay | Planned (Day 7) | Only after mandatory features are verified live |
+| Area                                                    | Status          | Notes                                                             |
+| ------------------------------------------------------- | --------------- | ----------------------------------------------------------------- |
+| Authentication (signup, login, logout, session restore) | Implemented     | Argon2id + HS256 JWT Bearer (`sessionStorage`)                    |
+| Fan & admin role-based authorization                    | Implemented     | Re-checked against PostgreSQL on every protected request          |
+| PostgreSQL schema, migrations, & idempotent seeds       | Implemented     | `users`, `matches`, `match_cycles`, `balls` with advisory locking |
+| Responsive Match Centre & scoreboard foundation         | Implemented     | Real `/api/matches` data (`demo`: India vs Australia, T20)        |
+| Brand identity, light/dark themes, CSP-safe init        | Implemented     | Custom SVG logo, stadium WebP assets, `color-scheme` toggle       |
+| Account page & protected Admin status page              | Implemented     | Real backend runtime metrics; guest/fan blocked                   |
+| Offline detection & automatic reconnect recovery        | Implemented     | Re-fetches failed match & session requests on `online`            |
+| Production Express static serving & Dockerfile          | Implemented     | Same-origin API + SPA fallback + non-root container               |
+| Railway production deployment                           | Implemented     | HTTPS live app + private PostgreSQL                               |
+| Cricket simulator & WebSocket broadcasting              | Planned (Day 2) | 1 delivery every 2.5s, atomic `seq`, replay on reconnect          |
+| Over predictions, leaderboard, & fan chat               | Planned (Day 3) | Server-side locking, AI moderation                                |
+| AI commentary & Ask the Match                           | Planned (Day 4) | Grounded in backend-computed stats                                |
+| Redis Pub/Sub horizontal scaling                        | Planned (Day 5) | Two backend replicas + coordinated simulator                      |
+| Offline PWA, notifications, voice, & SVG analytics      | Planned (Day 6) | Wagon wheel, pitch map, Manhattan, Worm                           |
+| Optional lightweight 3D trajectory replay               | Planned (Day 7) | Only after mandatory features are verified live                   |
 
 ## Technology Stack
 
-| Layer | Technology | Purpose |
-| --- | --- | --- |
-| Monorepo | npm workspaces | Shares `@krikbuzz/shared` types across API and web |
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS v4 | Mobile-first UI with strict typing and fast builds |
-| Routing & icons | React Router DOM, Lucide React | Client-side navigation and crisp vector icons |
-| Typography | Inter Variable, Barlow Condensed (`@fontsource`) | Self-hosted UI and broadcast scoreboard fonts |
-| Backend | Node.js >= 22.15, Express 5, TypeScript (strict) | REST API and same-origin production static server |
-| Database | PostgreSQL 16, `pg` (node-postgres) | Relational storage with parameterized SQL |
+| Layer                 | Technology                                                        | Purpose                                            |
+| --------------------- | ----------------------------------------------------------------- | -------------------------------------------------- |
+| Monorepo              | npm workspaces                                                    | Shares `@krikbuzz/shared` types across API and web |
+| Frontend              | React 19, TypeScript, Vite, Tailwind CSS v4                       | Mobile-first UI with strict typing and fast builds |
+| Routing & icons       | React Router DOM, Lucide React                                    | Client-side navigation and crisp vector icons      |
+| Typography            | Inter Variable, Barlow Condensed (`@fontsource`)                  | Self-hosted UI and broadcast scoreboard fonts      |
+| Backend               | Node.js >= 22.15, Express 5, TypeScript (strict)                  | REST API and same-origin production static server  |
+| Database              | PostgreSQL 16, `pg` (node-postgres)                               | Relational storage with parameterized SQL          |
 | Validation & security | Zod, Argon2id, `jsonwebtoken`, Helmet, CORS, `express-rate-limit` | Input validation, auth, headers, and rate limiting |
-| Logging & testing | Pino, `pino-http`, Vitest, Supertest | Redacted structured logs and integration tests |
-| Containers & hosting | Docker, Docker Compose, Railway | Reproducible local/prod runtime and HTTPS hosting |
+| Logging & testing     | Pino, `pino-http`, Vitest, Supertest                              | Redacted structured logs and integration tests     |
+| Containers & hosting  | Docker, Docker Compose, Railway                                   | Reproducible local/prod runtime and HTTPS hosting  |
 
 ## Architecture Overview
 
@@ -61,7 +61,7 @@ flowchart LR
   Express -->|"Parameterized SQL (pg Pool)"| PG["PostgreSQL (Private)"]
 ```
 
-See [docs/architecture.md](docs/architecture.md) for request lifecycles and engineering tradeoffs, and [docs/database.md](docs/database.md) for the ER diagram and constraints.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the root-level overview, [docs/architecture.md](docs/architecture.md) for full request lifecycles and engineering tradeoffs, and [docs/database.md](docs/database.md) for the ER diagram and constraints.
 
 ## Local Development
 
@@ -92,62 +92,62 @@ Open `http://localhost:5173`.
 
 ## Environment Variables
 
-| Variable | Required | Default / Example | Notes |
-| --- | --- | --- | --- |
-| `NODE_ENV` | No | `development` | `development`, `test`, or `production` |
-| `PORT` | No | `4000` | HTTP listen port (injected by Railway in prod) |
-| `HOST` | No | `0.0.0.0` | Listen interface |
-| `DATABASE_URL` | **Yes** | `postgresql://.../krikbuzz_dev` | Application PostgreSQL connection string |
-| `TEST_DATABASE_URL` | Tests | `postgresql://.../krikbuzz_test` | Must end in `_test` and differ from `DATABASE_URL` |
-| `JWT_SECRET` | **Yes** | *(min 32 chars)* | Generate with `openssl rand -hex 32` |
-| `JWT_EXPIRES_IN` | No | `1h` | Positive integer + unit: `s`, `m`, `h`, `d`, or `w` |
-| `CLIENT_ORIGIN` | No | `http://localhost:5173` | Comma-separated allowed CORS origins |
-| `TRUST_PROXY` | No | `false` | Set to `1` behind a single reverse proxy (Railway) |
-| `AUTH_RATE_LIMIT_WINDOW_MS` | No | `900000` | Auth rate-limit window in milliseconds |
-| `AUTH_RATE_LIMIT_MAX` | No | `30` | Max signup/login attempts per IP per window |
-| `READINESS_TIMEOUT_MS` | No | `2000` | Bounded DB check timeout for `/api/readiness` |
-| `LOG_LEVEL` | No | `info` | Pino level (`fatal`..`trace` or `silent`) |
-| `ADMIN_EMAIL` | Optional | *(empty)* | Set together with `ADMIN_PASSWORD` to seed an admin |
-| `ADMIN_PASSWORD` | Optional | *(empty)* | Skipped when both unset; never promotes an existing fan |
+| Variable                    | Required | Default / Example                | Notes                                                   |
+| --------------------------- | -------- | -------------------------------- | ------------------------------------------------------- |
+| `NODE_ENV`                  | No       | `development`                    | `development`, `test`, or `production`                  |
+| `PORT`                      | No       | `4000`                           | HTTP listen port (injected by Railway in prod)          |
+| `HOST`                      | No       | `0.0.0.0`                        | Listen interface                                        |
+| `DATABASE_URL`              | **Yes**  | `postgresql://.../krikbuzz_dev`  | Application PostgreSQL connection string                |
+| `TEST_DATABASE_URL`         | Tests    | `postgresql://.../krikbuzz_test` | Must end in `_test` and differ from `DATABASE_URL`      |
+| `JWT_SECRET`                | **Yes**  | _(min 32 chars)_                 | Generate with `openssl rand -hex 32`                    |
+| `JWT_EXPIRES_IN`            | No       | `1h`                             | Positive integer + unit: `s`, `m`, `h`, `d`, or `w`     |
+| `CLIENT_ORIGIN`             | No       | `http://localhost:5173`          | Comma-separated allowed CORS origins                    |
+| `TRUST_PROXY`               | No       | `false`                          | Set to `1` behind a single reverse proxy (Railway)      |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | No       | `900000`                         | Auth rate-limit window in milliseconds                  |
+| `AUTH_RATE_LIMIT_MAX`       | No       | `30`                             | Max signup/login attempts per IP per window             |
+| `READINESS_TIMEOUT_MS`      | No       | `2000`                           | Bounded DB check timeout for `/api/readiness`           |
+| `LOG_LEVEL`                 | No       | `info`                           | Pino level (`fatal`..`trace` or `silent`)               |
+| `ADMIN_EMAIL`               | Optional | _(empty)_                        | Set together with `ADMIN_PASSWORD` to seed an admin     |
+| `ADMIN_PASSWORD`            | Optional | _(empty)_                        | Skipped when both unset; never promotes an existing fan |
 
 ## Available Scripts
 
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Starts API (`:4000`) and Vite (`:5173`) together via `scripts/dev.mjs` |
-| `npm run dev:api` | Builds `@krikbuzz/shared` and starts Express with `tsx --watch` |
-| `npm run dev:web` | Starts the Vite frontend dev server |
-| `npm run build` | Compiles `@krikbuzz/shared`, `@krikbuzz/api`, and `@krikbuzz/web` |
-| `npm start` | Starts the compiled Express server (`apps/api/dist/server.js`) |
-| `npm run typecheck` | Builds `@krikbuzz/shared` and typechecks all three workspaces |
-| `npm run lint` | Runs ESLint across TypeScript/TSX sources |
-| `npm run format` / `format:check` | Formats or checks formatting with Prettier |
-| `npm run test` | Builds shared + web and runs API + web Vitest suites |
-| `npm run test:api` | Runs backend integration tests against `TEST_DATABASE_URL` |
-| `npm run test:web` | Runs frontend unit tests |
-| `npm run db:migrate` | Runs pending SQL migrations (requires prior `npm run build`) |
-| `npm run db:seed` | Runs idempotent SQL seeds (requires prior `npm run build`) |
-| `npm run admin:seed` | Runs non-interactive Argon2id admin seed (requires prior `npm run build`) |
-| `npm run db:deploy` | Runs migrations, demo seed, and optional admin seed in order |
+| Command                           | Description                                                               |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| `npm run dev`                     | Starts API (`:4000`) and Vite (`:5173`) together via `scripts/dev.mjs`    |
+| `npm run dev:api`                 | Builds `@krikbuzz/shared` and starts Express with `tsx --watch`           |
+| `npm run dev:web`                 | Starts the Vite frontend dev server                                       |
+| `npm run build`                   | Compiles `@krikbuzz/shared`, `@krikbuzz/api`, and `@krikbuzz/web`         |
+| `npm start`                       | Starts the compiled Express server (`apps/api/dist/server.js`)            |
+| `npm run typecheck`               | Builds `@krikbuzz/shared` and typechecks all three workspaces             |
+| `npm run lint`                    | Runs ESLint across TypeScript/TSX sources                                 |
+| `npm run format` / `format:check` | Formats or checks formatting with Prettier                                |
+| `npm run test`                    | Builds shared + web and runs API + web Vitest suites                      |
+| `npm run test:api`                | Runs backend integration tests against `TEST_DATABASE_URL`                |
+| `npm run test:web`                | Runs frontend unit tests                                                  |
+| `npm run db:migrate`              | Runs pending SQL migrations (requires prior `npm run build`)              |
+| `npm run db:seed`                 | Runs idempotent SQL seeds (requires prior `npm run build`)                |
+| `npm run admin:seed`              | Runs non-interactive Argon2id admin seed (requires prior `npm run build`) |
+| `npm run db:deploy`               | Runs migrations, demo seed, and optional admin seed in order              |
 
 ## API Contract
 
-| Method | Endpoint | Auth | Purpose | Status |
-| --- | --- | --- | --- | --- |
-| `GET` | `/api/health` | Public | Liveness check (`{"status":"ok"}`); never touches DB | Implemented |
-| `GET` | `/api/readiness` | Public | Bounded PostgreSQL check (`200` / `503`) | Implemented |
-| `POST` | `/api/auth/signup` | Public (rate-limited) | Creates a `fan` user; ignores client `role` fields | Implemented |
-| `POST` | `/api/auth/login` | Public (rate-limited) | Verifies credentials; returns JWT + public user | Implemented |
-| `GET` | `/api/auth/me` | Bearer JWT | Returns authenticated user from PostgreSQL | Implemented |
-| `GET` | `/api/matches` | Public | Lists seeded match metadata (`demo`) | Implemented |
-| `GET` | `/api/admin/status` | Bearer JWT (`admin`) | Returns non-sensitive runtime & DB status | Implemented |
-| `GET` | `/api/matches/:id/balls?since=<seq>` | Planned | Replay missed deliveries after reconnect | Planned (Day 2) |
-| `WS` | `/ws?matchId=<id>&since=<seq>` | Planned | Real-time ball broadcast stream | Planned (Day 2) |
-| `POST` | `/api/matches/:id/simulate` | Planned | Simulator control endpoint | Planned (Day 2) |
-| `POST` | `/api/matches/:id/predictions` | Planned | Submit over prediction | Planned (Day 3) |
-| `GET` | `/api/matches/:id/leaderboard` | Planned | Match leaderboard | Planned (Day 3) |
-| `POST` | `/api/matches/:id/chat` | Planned | Fan chat message | Planned (Day 3) |
-| `POST` | `/api/matches/:id/ask` | Planned | Grounded AI match Q&A | Planned (Day 4) |
+| Method | Endpoint                             | Auth                  | Purpose                                              | Status          |
+| ------ | ------------------------------------ | --------------------- | ---------------------------------------------------- | --------------- |
+| `GET`  | `/api/health`                        | Public                | Liveness check (`{"status":"ok"}`); never touches DB | Implemented     |
+| `GET`  | `/api/readiness`                     | Public                | Bounded PostgreSQL check (`200` / `503`)             | Implemented     |
+| `POST` | `/api/auth/signup`                   | Public (rate-limited) | Creates a `fan` user; ignores client `role` fields   | Implemented     |
+| `POST` | `/api/auth/login`                    | Public (rate-limited) | Verifies credentials; returns JWT + public user      | Implemented     |
+| `GET`  | `/api/auth/me`                       | Bearer JWT            | Returns authenticated user from PostgreSQL           | Implemented     |
+| `GET`  | `/api/matches`                       | Public                | Lists seeded match metadata (`demo`)                 | Implemented     |
+| `GET`  | `/api/admin/status`                  | Bearer JWT (`admin`)  | Returns non-sensitive runtime & DB status            | Implemented     |
+| `GET`  | `/api/matches/:id/balls?since=<seq>` | Planned               | Replay missed deliveries after reconnect             | Planned (Day 2) |
+| `WS`   | `/ws?matchId=<id>&since=<seq>`       | Planned               | Real-time ball broadcast stream                      | Planned (Day 2) |
+| `POST` | `/api/matches/:id/simulate`          | Planned               | Simulator control endpoint                           | Planned (Day 2) |
+| `POST` | `/api/matches/:id/predictions`       | Planned               | Submit over prediction                               | Planned (Day 3) |
+| `GET`  | `/api/matches/:id/leaderboard`       | Planned               | Match leaderboard                                    | Planned (Day 3) |
+| `POST` | `/api/matches/:id/chat`              | Planned               | Fan chat message                                     | Planned (Day 3) |
+| `POST` | `/api/matches/:id/ask`               | Planned               | Grounded AI match Q&A                                | Planned (Day 4) |
 
 **Auth status codes:** `401 Unauthorized` means authentication is missing, invalid, or expired. `403 Forbidden` means the user is authenticated, but their server-side role lacks permission (e.g., a `fan` calling `/api/admin/status`). Signup always assigns `'fan'` explicitly and ignores any `role` field sent by the client.
 
@@ -169,6 +169,30 @@ curl http://localhost:4000/api/auth/me \
 # List matches
 curl http://localhost:4000/api/matches
 ```
+
+## Test Login Instructions
+
+No hardcoded default passwords or shared credentials are committed to this repository.
+
+### 1. Fan account (self-service)
+
+You can create a fresh fan account directly on the live app or locally:
+
+1. Open [https://krikbuzz-api-production.up.railway.app/signup](https://krikbuzz-api-production.up.railway.app/signup) (or `http://localhost:5173/signup`).
+2. Enter any name (2–60 chars), email address, and password (8–128 chars).
+3. Submitting creates a `fan` account (the server always forces `role = 'fan'` and ignores any client-supplied role).
+4. Visit `/account` to inspect the restored session across refresh, and `/admin` to verify that fans receive **Access denied** (`403 Forbidden` from `GET /api/admin/status`).
+
+### 2. Admin account (environment-seeded)
+
+The admin account is provisioned non-interactively via `npm run admin:seed` (also executed by `npm run db:deploy`). It never prints credentials and refuses to promote an existing `fan` account.
+
+- **Local testing:** Set both variables in `.env` (using your own disposable values), then run `npm run db:deploy`:
+  ```env
+  ADMIN_EMAIL=admin.local@example.com
+  ADMIN_PASSWORD=<8-to-128-char-password>
+  ```
+- **Live evaluation (Railway):** Dedicated administrator test credentials for the deployed URL are configured exclusively in Railway service variables and shared privately outside Git (never committed here). Sign in at [https://krikbuzz-api-production.up.railway.app/login](https://krikbuzz-api-production.up.railway.app/login) and navigate to `/admin` to verify real backend runtime status.
 
 ## Testing
 
@@ -215,7 +239,17 @@ Normal `docker compose up -d` starts **only** PostgreSQL for local development.
 - **Database:** Railway PostgreSQL on private networking only (no public TCP proxy enabled).
 - **Secrets:** Managed exclusively in Railway variables (`DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `CLIENT_ORIGIN`, `TRUST_PROXY=1`, `NODE_ENV=production`, optional `ADMIN_EMAIL` / `ADMIN_PASSWORD`). Never commit `.env` files or secrets.
 
-*(Railway CLI notes `railway.json` Config as Code deprecation starting 2027-01-01; the current service settings are sufficient for Day 1 and can be migrated to `.railway/railway.ts` before that deadline.)*
+_(Railway CLI notes `railway.json` Config as Code deprecation starting 2027-01-01; the current service settings are sufficient for Day 1 and can be migrated to `.railway/railway.ts` before that deadline.)_
+
+## AI Usage Log
+
+Krikbuzz Live is being built incrementally with AI assistance as a pairing tool while keeping full ownership over architecture, code review, testing, and debugging. Every generated change is reviewed, tested against real PostgreSQL/Docker/browser environments, and adjusted when assumptions break.
+
+| Date / Session                                                        | How AI Was Used                                                                                                                                                                                                                         | Issues Caught & Human/Verification Checks                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dec 21 — Day 1, Session 1** (Backend, DB, Auth, Railway)            | Scaffolded npm workspaces monorepo (`packages/shared`, `apps/api`), Express 5 app/server split, SQL migrations with advisory locking, Argon2id/HS256 JWT auth, and 44 initial Vitest + Supertest tests.                                 | Verified real PostgreSQL concurrency (`Promise.all` duplicate signup) and rate limiting (`429`); subsequently fixed idle `pg.Pool` disconnect crashes, strict `_test` DB guard + `SELECT current_database()`, clean-checkout shared typecheck, `JWT_EXPIRES_IN` unit parsing, and dependency audit advisories (61 passing tests). Configured Railway `RAILPACK` service settings and pre-deploy migrations.                                             |
+| **Dec 21 — Day 1, Session 2** (Frontend, Design, Express Integration) | Generated original Krikbuzz SVG logo, optimized floodlit stadium WebP backdrops, built React 19 + Tailwind CSS v4 Match Centre, split-screen auth pages, Account/Admin views, theme toggle, Express static serving, and frontend tests. | Browser visual review caught a Tailwind v4 cascade bug (unlayered `a`/`button` resets overriding `@layer utilities` primary button contrast), desktop above-the-fold clipping, Australia `2:1` flag framing, and mobile `/login` top spacing—all fixed and re-verified. Also fixed stalled response-body timeouts, auth race guards, `online` reconnect recovery, and `startTransition()` logout navigation race. Deployed and smoke-tested on Railway. |
+| **Dec 21 — Day 1, Session 3** (Hardening, Docker, Docs, GitHub)       | Performed focused security/DB/accessibility review, added multi-stage non-root `Dockerfile`, `.dockerignore`, and Compose `prod` profile, wrote `README.md`, `ARCHITECTURE.md`, and `docs/*`, and created/pushed the GitHub repo.       | Verified 23/23 WCAG 2.2 AA token contrast ratios, 20/20 isolated Docker runtime checks (native Argon2id, restart persistence, `SIGTERM` shutdown, zero `.env` files), 77/77 tests, and `0` audit vulnerabilities. Fixed Node 22 `--watch` `ENOENT` crash on missing `.env` (`scripts/dev-api.mjs`) and corrected the `16.5` → `16.6` wide-ball example in `docs/database.md`.                                                                           |
 
 ## Limitations & Roadmap
 
