@@ -1,5 +1,6 @@
 import {
   createContext,
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -169,11 +170,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     abortRef.current?.abort();
     writeStoredToken(null);
     tokenRef.current = null;
-    setToken(null);
-    setUser(null);
-    setSessionNotice(null);
-    setSessionError(null);
-    setStatus('unauthenticated');
+    // Match the router's navigation priority so the old protected route
+    // cannot redirect to login while the home navigation is still pending.
+    startTransition(() => {
+      setToken(null);
+      setUser(null);
+      setSessionNotice(null);
+      setSessionError(null);
+      setStatus('unauthenticated');
+    });
   }, []);
 
   const expireSession = useCallback((message?: string) => {
