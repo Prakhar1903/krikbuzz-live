@@ -5,7 +5,7 @@ import { createDatabasePool } from './db/pool.js';
 
 const config = loadAppConfig();
 const logger = createLogger(config.logLevel);
-const pool = createDatabasePool(config.databaseUrl);
+const pool = createDatabasePool(config.databaseUrl, logger);
 const app = createApp({ config, pool, logger });
 
 const server = app.listen(config.port, config.host, () => {

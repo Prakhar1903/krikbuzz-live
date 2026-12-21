@@ -15,11 +15,11 @@ function isUserRole(value: unknown): value is UserRole {
 export function signAccessToken(
   payload: { userId: string; role: UserRole },
   secret: string,
-  expiresIn: string,
+  expiresIn: number,
 ): string {
   const options: SignOptions = {
     algorithm: JWT_ALGORITHM,
-    expiresIn: expiresIn as SignOptions['expiresIn'],
+    expiresIn,
     subject: payload.userId,
   };
 

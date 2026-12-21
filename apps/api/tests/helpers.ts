@@ -8,17 +8,30 @@ import { runSeeds } from '../src/db/seed.js';
 
 export const TEST_JWT_SECRET = crypto.randomBytes(32).toString('hex');
 
-export function getTestDatabaseUrl(): string {
+function databaseName(url: string): string {
+  const parsed = new URL(url);
+  // A query parameter can override the database selected by the URL path.
+  if (
+    !['postgres:', 'postgresql:'].includes(parsed.protocol) ||
+    parsed.searchParams.has('database')
+  ) {
+    throw new Error('Expected a PostgreSQL URL with the database specified in the path.');
+  }
+  return decodeURIComponent(parsed.pathname.slice(1));
+}
+
+export function getTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   const url =
-    process.env.TEST_DATABASE_URL?.trim() ||
+    env.TEST_DATABASE_URL?.trim() ||
     'postgresql://krikbuzz:krikbuzz_local_dev@127.0.0.1:5434/krikbuzz_test';
 
-  const parsed = new URL(url);
-  const dbName = parsed.pathname.replace(/^\//, '');
-  if (!dbName.toLowerCase().includes('test')) {
-    throw new Error(
-      `Refusing to run destructive integration tests against non-test database "${dbName}".`,
-    );
+  const name = databaseName(url);
+  if (!/^[a-z][a-z0-9_]*_test$/.test(name)) {
+    throw new Error('Tests require a dedicated database ending in _test.');
+  }
+  // Compare names even across host aliases, different roles and forwarded ports.
+  if (env.DATABASE_URL && databaseName(env.DATABASE_URL) === name) {
+    throw new Error('The test database must be distinct from DATABASE_URL.');
   }
 
   return url;
@@ -31,7 +44,7 @@ export function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     host: '127.0.0.1',
     databaseUrl: getTestDatabaseUrl(),
     jwtSecret: TEST_JWT_SECRET,
-    jwtExpiresIn: '1h',
+    jwtExpiresIn: 3600,
     clientOrigins: ['http://localhost:5173'],
     trustProxy: false,
     authRateLimitWindowMs: 60_000,
@@ -46,14 +59,26 @@ export function createTestPool(): Pool {
   return createDatabasePool(getTestDatabaseUrl());
 }
 
-export async function prepareTestDatabase(pool: Pool): Promise<void> {
-  await runMigrations(pool);
-  await resetTestData(pool);
-  await runSeeds(pool);
+async function verifyTestDatabase(client: Pick<Pool, 'query'>): Promise<void> {
+  const expected = databaseName(getTestDatabaseUrl());
+  const result = await client.query<{ name: string }>('SELECT current_database() AS name');
+  if (result.rows[0]?.name !== expected) {
+    throw new Error('Connected database differs from the configured test database.');
+  }
 }
 
-export async function resetTestData(pool: Pool): Promise<void> {
-  await pool.query('TRUNCATE TABLE balls, match_cycles, users, matches RESTART IDENTITY CASCADE');
+export async function prepareTestDatabase(pool: Pool): Promise<void> {
+  await verifyTestDatabase(pool);
+  await runMigrations(pool);
+  const client = await pool.connect();
+  try {
+    // Check the exact connection used for the reset, before modifying any data.
+    await verifyTestDatabase(client);
+    await client.query('TRUNCATE TABLE balls, match_cycles, users, matches RESTART IDENTITY');
+  } finally {
+    client.release();
+  }
+  await runSeeds(pool);
 }
 
 export function createTestApp(pool: Pool, overrides: Partial<AppConfig> = {}) {

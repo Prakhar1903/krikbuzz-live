@@ -368,7 +368,7 @@ describe('Authentication, authorization, concurrency, and rate limiting', () => 
     const token = signAccessToken(
       { userId: crypto.randomUUID(), role: 'fan' },
       TEST_JWT_SECRET,
-      '1h',
+      3600,
     );
 
     const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);

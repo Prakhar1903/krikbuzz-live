@@ -8,7 +8,7 @@ import type { LoginInput, SignupInput } from './auth.schemas.js';
 
 export interface AuthServiceOptions {
   jwtSecret: string;
-  jwtExpiresIn: string;
+  jwtExpiresIn: number;
 }
 
 const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password.';

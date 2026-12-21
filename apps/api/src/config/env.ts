@@ -16,6 +16,26 @@ const trustProxySchema = z
     return val;
   });
 
+// Numeric strings are interpreted as milliseconds by jsonwebtoken. Require a
+// unit and pass whole seconds to the signer instead.
+const secondsPerUnit: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 };
+const tokenLifetime = z
+  .string()
+  .trim()
+  .default('1h')
+  .transform((value, ctx) => {
+    const match = /^([1-9]\d*)([smhdw])$/.exec(value);
+    const seconds = match ? Number(match[1]) * secondsPerUnit[match[2]!]! : NaN;
+    if (!Number.isSafeInteger(seconds + Math.floor(Date.now() / 1000))) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Expected a positive duration such as 30m, 1h or 7d.',
+      });
+      return z.NEVER;
+    }
+    return seconds;
+  });
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -27,7 +47,7 @@ const envSchema = z.object({
       32,
       'JWT_SECRET must be at least 32 characters long. Generate one with: openssl rand -hex 32',
     ),
-  JWT_EXPIRES_IN: z.string().min(1).default('1h'),
+  JWT_EXPIRES_IN: tokenLifetime,
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
   TRUST_PROXY: trustProxySchema,
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce
@@ -46,7 +66,7 @@ export interface AppConfig {
   host: string;
   databaseUrl: string;
   jwtSecret: string;
-  jwtExpiresIn: string;
+  jwtExpiresIn: number;
   clientOrigins: string[];
   trustProxy: boolean | number | string;
   authRateLimitWindowMs: number;
