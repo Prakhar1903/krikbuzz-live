@@ -80,6 +80,13 @@ export function HomePage() {
     };
   }, [loadMatch]);
 
+  useEffect(() => {
+    if (state.kind !== 'error') return;
+    const retry = () => void loadMatch(true);
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [state.kind, loadMatch]);
+
   const showShareMessage = useCallback((message: string) => {
     setShareFeedback(message);
     if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);

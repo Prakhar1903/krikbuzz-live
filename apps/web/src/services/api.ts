@@ -144,6 +144,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   }
 
   let response: Response;
+  let parsed: unknown = null;
   try {
     response = await fetch(buildApiPath(path), {
       method,
@@ -152,6 +153,17 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       signal: controller.signal,
       credentials: 'same-origin',
     });
+    // Headers can arrive long before the body. Keep timeout and cancellation active.
+    if (
+      response.status !== 204 &&
+      response.headers.get('content-type')?.includes('application/json')
+    ) {
+      try {
+        parsed = await response.json();
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+    }
   } catch (error) {
     if (timedOut) {
       throw new ApiError({
@@ -177,17 +189,6 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     clearTimeout(timer);
     if (signal) {
       signal.removeEventListener('abort', onExternalAbort);
-    }
-  }
-
-  const contentType = response.headers.get('content-type') ?? '';
-  let parsed: unknown = null;
-
-  if (response.status !== 204 && contentType.includes('application/json')) {
-    try {
-      parsed = await response.json();
-    } catch {
-      parsed = null;
     }
   }
 

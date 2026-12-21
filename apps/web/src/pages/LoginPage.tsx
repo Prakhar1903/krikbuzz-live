@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { AuthLayout } from '../components/auth/AuthLayout';
 import { PasswordField } from '../components/auth/PasswordField';
 import { Button } from '../components/common/Button';
@@ -12,7 +12,6 @@ import { validateLoginForm, type FieldErrors, type LoginFormValues } from '../ut
 
 export function LoginPage() {
   const { isAuthenticated, status, login, sessionNotice, clearSessionNotice } = useAuth();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectTarget = getSafeRedirectPath(searchParams.get('next'), '/');
 
@@ -31,7 +30,7 @@ export function LoginPage() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || status === 'restoring') return;
 
     clearSessionNotice();
     setFormError(null);
@@ -51,7 +50,6 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login({ email: email.trim(), password });
-      navigate(redirectTarget, { replace: true });
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.kind === 'rate_limited') {
@@ -159,7 +157,12 @@ export function LoginPage() {
           />
         </FormField>
 
-        <Button type="submit" size="lg" loading={submitting} className="mt-2 w-full">
+        <Button
+          type="submit"
+          size="lg"
+          loading={submitting || status === 'restoring'}
+          className="mt-2 w-full"
+        >
           {submitting ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>

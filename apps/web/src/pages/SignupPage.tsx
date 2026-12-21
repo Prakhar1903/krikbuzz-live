@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { AuthLayout } from '../components/auth/AuthLayout';
 import { PasswordField } from '../components/auth/PasswordField';
 import { Button } from '../components/common/Button';
@@ -12,7 +12,6 @@ import { validateSignupForm, type FieldErrors, type SignupFormValues } from '../
 
 export function SignupPage() {
   const { isAuthenticated, status, signup } = useAuth();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectTarget = getSafeRedirectPath(searchParams.get('next'), '/');
 
@@ -35,7 +34,7 @@ export function SignupPage() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || status === 'restoring') return;
 
     setFormError(null);
     const errors = validateSignupForm({ name, email, password, confirmPassword });
@@ -66,7 +65,6 @@ export function SignupPage() {
         email: email.trim(),
         password,
       });
-      navigate(redirectTarget, { replace: true });
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.kind === 'conflict') {
@@ -231,7 +229,12 @@ export function SignupPage() {
           />
         </FormField>
 
-        <Button type="submit" size="lg" loading={submitting} className="mt-2 w-full">
+        <Button
+          type="submit"
+          size="lg"
+          loading={submitting || status === 'restoring'}
+          className="mt-2 w-full"
+        >
           {submitting ? 'Creating account…' : 'Create account'}
         </Button>
       </form>

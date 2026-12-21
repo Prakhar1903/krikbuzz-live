@@ -116,6 +116,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [restoreSession]);
 
+  useEffect(() => {
+    if (!sessionError || !token) return;
+    const retry = () => void restoreSession();
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [sessionError, token, restoreSession]);
+
   const establishSession = useCallback((nextToken: string, nextUser: PublicUser) => {
     requestSeqRef.current += 1;
     abortRef.current?.abort();
@@ -130,7 +137,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signup = useCallback(
     async (payload: SignupPayload): Promise<PublicUser> => {
+      abortRef.current?.abort();
+      const reqId = ++requestSeqRef.current;
       const response = await signupRequest(payload);
+      if (!isRequestCurrent(reqId, requestSeqRef.current)) {
+        throw new DOMException('Superseded session request', 'AbortError');
+      }
       establishSession(response.token, response.user);
       return response.user;
     },
@@ -140,7 +152,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (payload: LoginPayload): Promise<PublicUser> => {
       // A failed login must not clear any existing active session.
+      abortRef.current?.abort();
+      const reqId = ++requestSeqRef.current;
       const response = await loginRequest(payload);
+      if (!isRequestCurrent(reqId, requestSeqRef.current)) {
+        throw new DOMException('Superseded session request', 'AbortError');
+      }
       establishSession(response.token, response.user);
       return response.user;
     },

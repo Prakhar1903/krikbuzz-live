@@ -41,6 +41,20 @@ describe('API client response and error handling', () => {
     expect(init?.credentials).toBe('same-origin');
   });
 
+  it('times out if the JSON body stalls after headers arrive', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      const stream = new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => controller.error(init.signal?.reason));
+        },
+      });
+      return new Response(stream, { headers: { 'content-type': 'application/json' } });
+    });
+    await expect(apiRequest('/matches', { timeoutMs: 25 })).rejects.toMatchObject({
+      kind: 'timeout',
+    });
+  }, 1000);
+
   it('distinguishes invalid login credentials from expired sessions', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
@@ -159,6 +173,8 @@ describe('Safe internal redirect handling', () => {
     expect(getSafeRedirectPath('javascript:alert(1)')).toBe('/');
     expect(getSafeRedirectPath('/login')).toBe('/');
     expect(getSafeRedirectPath('/signup')).toBe('/');
+    expect(getSafeRedirectPath('/login?next=/account')).toBe('/');
+    expect(getSafeRedirectPath('/signup/#form')).toBe('/');
     expect(getSafeRedirectPath(null, '/account')).toBe('/account');
   });
 });
