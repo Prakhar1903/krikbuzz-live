@@ -1,0 +1,35 @@
+{
+  "name": "krikbuzz-live",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "workspaces": [
+    "packages/shared",
+    "apps/api"
+  ],
+  "scripts": {
+    "dev:api": "npm run build --workspace=@krikbuzz/shared && npm run dev --workspace=@krikbuzz/api",
+    "build": "npm run build --workspace=@krikbuzz/shared && npm run build --workspace=@krikbuzz/api",
+    "start": "npm run start --workspace=@krikbuzz/api",
+    "typecheck": "npm run typecheck --workspace=@krikbuzz/shared && npm run typecheck --workspace=@krikbuzz/api",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{ts,js,mjs,json,md,yaml,yml}\"",
+    "format:check": "prettier --check \"**/*.{ts,js,mjs,json,md,yaml,yml}\"",
+    "test": "npm run build --workspace=@krikbuzz/shared && npm run test --workspace=@krikbuzz/api",
+    "test:api": "npm run test",
+    "db:migrate": "npm run db:migrate --workspace=@krikbuzz/api",
+    "db:seed": "npm run db:seed --workspace=@krikbuzz/api",
+    "admin:seed": "npm run admin:seed --workspace=@krikbuzz/api",
+    "db:deploy": "npm run db:deploy --workspace=@krikbuzz/api"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "eslint": "^9.26.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.32.0"
+  }
+}
