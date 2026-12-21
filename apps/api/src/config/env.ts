@@ -1,0 +1,130 @@
+import { z } from 'zod';
+
+const trustProxySchema = z
+  .string()
+  .optional()
+  .transform((val) => {
+    if (val === undefined || val === '' || val === 'false' || val === '0') {
+      return false as const;
+    }
+    if (val === 'true') {
+      return true as const;
+    }
+    if (/^\d+$/.test(val)) {
+      return Number(val);
+    }
+    return val;
+  });
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  HOST: z.string().min(1).default('0.0.0.0'),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  JWT_SECRET: z
+    .string()
+    .min(
+      32,
+      'JWT_SECRET must be at least 32 characters long. Generate one with: openssl rand -hex 32',
+    ),
+  JWT_EXPIRES_IN: z.string().min(1).default('1h'),
+  CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
+  TRUST_PROXY: trustProxySchema,
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .default(15 * 60 * 1000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+  READINESS_TIMEOUT_MS: z.coerce.number().int().min(100).max(10000).default(2000),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+});
+
+export interface AppConfig {
+  nodeEnv: 'development' | 'test' | 'production';
+  port: number;
+  host: string;
+  databaseUrl: string;
+  jwtSecret: string;
+  jwtExpiresIn: string;
+  clientOrigins: string[];
+  trustProxy: boolean | number | string;
+  authRateLimitWindowMs: number;
+  authRateLimitMax: number;
+  readinessTimeoutMs: number;
+  logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+}
+
+export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const messages = parsed.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid environment configuration: ${messages}`);
+  }
+
+  const data = parsed.data;
+  const clientOrigins = data.CLIENT_ORIGIN.split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
+
+  return {
+    nodeEnv: data.NODE_ENV,
+    port: data.PORT,
+    host: data.HOST,
+    databaseUrl: data.DATABASE_URL,
+    jwtSecret: data.JWT_SECRET,
+    jwtExpiresIn: data.JWT_EXPIRES_IN,
+    clientOrigins,
+    trustProxy: data.TRUST_PROXY,
+    authRateLimitWindowMs: data.AUTH_RATE_LIMIT_WINDOW_MS,
+    authRateLimitMax: data.AUTH_RATE_LIMIT_MAX,
+    readinessTimeoutMs: data.READINESS_TIMEOUT_MS,
+    logLevel: data.LOG_LEVEL,
+  };
+}
+
+export function getDatabaseUrl(source: NodeJS.ProcessEnv = process.env): string {
+  const url = source.DATABASE_URL?.trim();
+  if (!url) {
+    throw new Error('DATABASE_URL is required.');
+  }
+  return url;
+}
+
+export interface AdminSeedConfig {
+  email: string;
+  password: string;
+}
+
+export function getAdminSeedConfig(
+  source: NodeJS.ProcessEnv = process.env,
+): AdminSeedConfig | null {
+  const email = source.ADMIN_EMAIL?.trim() ?? '';
+  const password = source.ADMIN_PASSWORD ?? '';
+
+  if (email.length === 0 && password.length === 0) {
+    return null;
+  }
+
+  if (email.length === 0 || password.length === 0) {
+    throw new Error(
+      'Incomplete admin seed configuration: both ADMIN_EMAIL and ADMIN_PASSWORD must be provided together.',
+    );
+  }
+
+  const emailCheck = z.string().email().safeParse(email);
+  if (!emailCheck.success) {
+    throw new Error('ADMIN_EMAIL must be a valid email address.');
+  }
+
+  if (password.length < 8 || password.length > 128) {
+    throw new Error('ADMIN_PASSWORD must be between 8 and 128 characters.');
+  }
+
+  return {
+    email: email.toLowerCase(),
+    password,
+  };
+}
