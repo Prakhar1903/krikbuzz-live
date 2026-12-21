@@ -100,20 +100,20 @@ erDiagram
 | `cycle_id` / `cycle_number` | One complete simulated game inside `'demo'` | Cycle `1`, then Cycle `2` |
 | `innings` | Innings within a cycle (`1..4`) | `1` |
 | `over_number` | Zero-based completed overs in the innings | `0` (first over) |
-| `ball_number` | Displayed legal delivery position (`1..6`) | `1`..`6` |
+| `ball_number` | Position being attempted in the over (`1..6`) | `1`..`6` |
 | `seq` | Monotonic, match-wide delivery sequence (`BIGINT`) | `101`, `102`, `103` |
 
 ### Why Sequence Numbers Differ from Ball Numbers
 
-Consider three consecutive deliveries in the same match:
+Start with 16 completed overs and four legal balls. The delivery label identifies the ball being attempted. The scoreboard shows how many legal balls have been completed.
 
-| `seq` | `over_number`.`ball_number` | `is_legal` | Event |
-| --- | --- | --- | --- |
-| `101` | `16.5` | `true` | Legal delivery (dot / run) |
-| `102` | `16.5` | `false` | Wide (`extras = 1`, `extras_type = 'wide'`, `total_runs = 1`) |
-| `103` | `16.6` | `true` | Next legal delivery |
+| `seq` | Delivery label | `is_legal` | Event | Overs after delivery |
+| --- | --- | --- | --- | --- |
+| `101` | `16.5` | `true` | Fifth legal ball | `16.5` |
+| `102` | `16.6` | `false` | Wide, one extra run | `16.5` |
+| `103` | `16.6` | `true` | Sixth legal ball ends the over | `17.0` |
 
-The wide receives its own unique `seq` (`102`) so clients replaying `?since=101` never miss it, while the displayed `ball_number` stays `5` until a legal delivery arrives. When a match loops from Cycle `1` into Cycle `2`, `seq` keeps increasing (`matches.last_seq` never resets).
+The wide adds a run and leaves the sixth ball to be bowled again. A replay from `?since=101` must return both `102` and `103` in order, even though they share the label `16.6`. When a new cycle begins, `matches.last_seq` continues from the previous cycle.
 
 ## Planned Atomic Sequence Allocation (Day 2)
 
