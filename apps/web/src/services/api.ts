@@ -1,0 +1,229 @@
+import type { ApiErrorBody } from '@krikbuzz/shared';
+
+export type ApiErrorKind =
+  | 'invalid_credentials'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'conflict'
+  | 'validation'
+  | 'rate_limited'
+  | 'not_found'
+  | 'server'
+  | 'network'
+  | 'timeout'
+  | 'unknown';
+
+export interface ApiErrorDetail {
+  path?: string;
+  message: string;
+}
+
+export class ApiError extends Error {
+  public readonly kind: ApiErrorKind;
+  public readonly status: number | null;
+  public readonly code: string;
+  public readonly details: ApiErrorDetail[];
+
+  constructor(params: {
+    kind: ApiErrorKind;
+    status: number | null;
+    code: string;
+    message: string;
+    details?: ApiErrorDetail[];
+  }) {
+    super(params.message);
+    this.name = 'ApiError';
+    this.kind = params.kind;
+    this.status = params.status;
+    this.code = params.code;
+    this.details = params.details ?? [];
+  }
+}
+
+export interface ApiRequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  token?: string | null;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  authContext?: 'login' | 'session' | 'public';
+}
+
+const DEFAULT_TIMEOUT_MS = 12_000;
+
+function isApiErrorBody(value: unknown): value is ApiErrorBody {
+  if (typeof value !== 'object' || value === null || !('error' in value)) {
+    return false;
+  }
+  const inner = (value as { error?: unknown }).error;
+  return (
+    typeof inner === 'object' &&
+    inner !== null &&
+    typeof (inner as { code?: unknown }).code === 'string' &&
+    typeof (inner as { message?: unknown }).message === 'string'
+  );
+}
+
+function parseDetails(raw: unknown): ApiErrorDetail[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item): item is { path?: unknown; message: string } =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as { message?: unknown }).message === 'string',
+    )
+    .map((item) => ({
+      path: typeof item.path === 'string' ? item.path : undefined,
+      message: item.message,
+    }));
+}
+
+function classifyHttpError(
+  status: number,
+  code: string,
+  authContext: 'login' | 'session' | 'public',
+): ApiErrorKind {
+  if (status === 401) {
+    if (authContext === 'login' || code === 'INVALID_CREDENTIALS') {
+      return 'invalid_credentials';
+    }
+    return 'unauthorized';
+  }
+  if (status === 403) return 'forbidden';
+  if (status === 404) return 'not_found';
+  if (status === 409) return 'conflict';
+  if (status === 429) return 'rate_limited';
+  if (status === 400 || status === 422) return 'validation';
+  if (status >= 500) return 'server';
+  return 'unknown';
+}
+
+export function buildApiPath(path: string): string {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return normalized.startsWith('/api/') ? normalized : `/api${normalized}`;
+}
+
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const {
+    method = 'GET',
+    body,
+    token,
+    signal,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    authContext = 'public',
+  } = options;
+
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const headers = new Headers();
+  headers.set('Accept', 'application/json');
+
+  if (body !== undefined) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  // Only attach Authorization header to same-origin relative /api requests
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(buildApiPath(path), {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+      credentials: 'same-origin',
+    });
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiError({
+        kind: 'timeout',
+        status: null,
+        code: 'TIMEOUT',
+        message: 'The request took too long to respond. Please try again.',
+      });
+    }
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    throw new ApiError({
+      kind: 'network',
+      status: null,
+      code: 'NETWORK_ERROR',
+      message:
+        typeof navigator !== 'undefined' && navigator.onLine === false
+          ? "You're offline. Check your connection and try again."
+          : "Couldn't reach Krikbuzz right now. Please check your connection and try again.",
+    });
+  } finally {
+    clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  const contentType = response.headers.get('content-type') ?? '';
+  let parsed: unknown = null;
+
+  if (response.status !== 204 && contentType.includes('application/json')) {
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    if (isApiErrorBody(parsed)) {
+      const code = parsed.error.code;
+      throw new ApiError({
+        kind: classifyHttpError(response.status, code, authContext),
+        status: response.status,
+        code,
+        message: parsed.error.message,
+        details: parseDetails(parsed.error.details),
+      });
+    }
+
+    throw new ApiError({
+      kind: classifyHttpError(response.status, 'HTTP_ERROR', authContext),
+      status: response.status,
+      code: 'HTTP_ERROR',
+      message:
+        response.status === 429
+          ? 'Too many attempts. Please wait a moment and try again.'
+          : response.status >= 500
+            ? 'Something went wrong on our side. Please try again.'
+            : 'Request could not be completed. Please try again.',
+    });
+  }
+
+  if (parsed === null && response.status !== 204) {
+    throw new ApiError({
+      kind: 'unknown',
+      status: response.status,
+      code: 'INVALID_RESPONSE',
+      message: 'Received an unexpected response from the server.',
+    });
+  }
+
+  return parsed as T;
+}

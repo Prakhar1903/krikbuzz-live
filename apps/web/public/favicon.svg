@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="16" fill="#081632"/>
+  <defs>
+    <clipPath id="kb-ball">
+      <circle cx="33" cy="32" r="20"/>
+    </clipPath>
+    <linearGradient id="kb-grad" x1="16" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D6BFF"/>
+      <stop offset="58%" stop-color="#0E44B8"/>
+      <stop offset="100%" stop-color="#06215E"/>
+    </linearGradient>
+  </defs>
+  <!-- Motion cuts -->
+  <path d="M9 22.5H19.5" stroke="#C5F64A" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M6.5 32H15.5" stroke="#C5F64A" stroke-width="3.2" stroke-linecap="round" opacity="0.72"/>
+  <path d="M10.5 41.5H18" stroke="#528BFF" stroke-width="3.2" stroke-linecap="round" opacity="0.85"/>
+  <!-- Cricket ball body -->
+  <circle cx="33" cy="32" r="20" fill="url(#kb-grad)"/>
+  <g clip-path="url(#kb-ball)">
+    <!-- Subtle inner highlight -->
+    <circle cx="26" cy="21" r="14" fill="#FFFFFF" opacity="0.09"/>
+    <!-- Curved seam arc -->
+    <path d="M16 14C29 22 36 33 44 50" stroke="#C5F64A" stroke-width="2.6" stroke-dasharray="3.2 2.4" stroke-linecap="round" opacity="0.9"/>
+    <!-- Stylized geometric K negative-space cut -->
+    <path d="M25.5 20.5V43.5" stroke="#F8FAFC" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M40.5 21L28.5 32L41.5 43.5" stroke="#F8FAFC" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

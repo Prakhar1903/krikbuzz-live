@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" role="img" aria-label="Flag of Australia">
+  <defs>
+    <clipPath id="au-canton">
+      <rect width="600" height="300"/>
+    </clipPath>
+    <path id="star7" d="M0,-1 0.2245,-0.4666 0.7818,-0.6235 0.4875,-0.1113 0.9749,0.2225 0.3909,0.3117 0.4339,0.901 0,0.5 -0.4339,0.901 -0.3909,0.3117 -0.9749,0.2225 -0.4875,-0.1113 -0.7818,-0.6235 -0.2245,-0.4666Z"/>
+    <path id="star5" d="M0,-1 0.2245,-0.309 0.9511,-0.309 0.3633,0.118 0.5878,0.809 0,0.382 -0.5878,0.809 -0.3633,0.118 -0.9511,-0.309 -0.2245,-0.309Z"/>
+  </defs>
+  <rect width="1200" height="600" fill="#012169"/>
+  <!-- Union Jack canton -->
+  <g clip-path="url(#au-canton)">
+    <path d="M0,0 600,300 M600,0 0,300" stroke="#FFFFFF" stroke-width="60"/>
+    <path d="M0,0 600,300 M600,0 0,300" stroke="#C8102E" stroke-width="24"/>
+    <path d="M300,0 V300 M0,150 H600" stroke="#FFFFFF" stroke-width="100"/>
+    <path d="M300,0 V300 M0,150 H600" stroke="#C8102E" stroke-width="60"/>
+  </g>
+  <!-- Commonwealth Star -->
+  <use href="#star7" fill="#FFFFFF" transform="translate(300 450) scale(90)"/>
+  <!-- Southern Cross -->
+  <use href="#star7" fill="#FFFFFF" transform="translate(900 500) scale(43)"/>
+  <use href="#star7" fill="#FFFFFF" transform="translate(750 262.5) scale(43)"/>
+  <use href="#star7" fill="#FFFFFF" transform="translate(900 100) scale(43)"/>
+  <use href="#star7" fill="#FFFFFF" transform="translate(1033 222.5) scale(43)"/>
+  <use href="#star5" fill="#FFFFFF" transform="translate(960 325) scale(25)"/>
+</svg>
