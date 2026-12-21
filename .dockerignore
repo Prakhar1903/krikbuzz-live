@@ -1,0 +1,35 @@
+# Dependencies and caches
+**/node_modules
+node_modules
+npm-debug.log*
+.npm
+
+# Git and editor metadata
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Environment files and secrets (never copy into images)
+.env
+.env.*
+!.env.example
+
+# Build artifacts (rebuilt cleanly inside Docker)
+**/dist
+dist
+coverage
+*.tsbuildinfo
+*.log
+
+# Unused starter directories and temporary verification files
+public
+server
+src
+test
+docs
+README.md
+tmp
+*.png

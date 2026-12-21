@@ -24,5 +24,48 @@ services:
       retries: 10
       start_period: 5s
 
+  # Optional production-like container profile:
+  #   docker compose --profile prod up --build
+  # Normal `docker compose up -d` starts only PostgreSQL.
+  migrate:
+    profiles: ['prod']
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ['npm', 'run', 'db:deploy']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:-krikbuzz_local_dev}@postgres:5432/${POSTGRES_DB:-krikbuzz_dev}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    restart: 'no'
+
+  app:
+    profiles: ['prod']
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:-krikbuzz_local_dev}@postgres:5432/${POSTGRES_DB:-krikbuzz_dev}
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1h}
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://127.0.0.1:4000}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - '127.0.0.1:${APP_PORT:-4000}:4000'
+    restart: unless-stopped
+
 volumes:
   krikbuzz_pgdata:
