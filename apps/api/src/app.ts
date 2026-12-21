@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express, { type Express } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -13,15 +15,35 @@ import { createAuthRateLimiter } from './middleware/rate-limit.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
+import { getWebDistDir } from './utils/paths.js';
 import type { ApiErrorBody } from '@krikbuzz/shared';
 
 export interface CreateAppDependencies {
   config: AppConfig;
   pool: Pool;
   logger?: Logger;
+  webDistDir?: string;
 }
 
-export function createApp({ config, pool, logger }: CreateAppDependencies): Express {
+function isApiOrWsPath(pathname: string): boolean {
+  return (
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/ws' ||
+    pathname.startsWith('/ws/')
+  );
+}
+
+function hasFileExtension(pathname: string): boolean {
+  return path.posix.extname(pathname) !== '';
+}
+
+export function createApp({
+  config,
+  pool,
+  logger,
+  webDistDir = getWebDistDir(),
+}: CreateAppDependencies): Express {
   const app = express();
   const appLogger = logger ?? createLogger(config.logLevel);
 
@@ -117,6 +139,53 @@ export function createApp({ config, pool, logger }: CreateAppDependencies): Expr
       readinessTimeoutMs: config.readinessTimeoutMs,
     }),
   );
+
+  // Unknown API routes and reserved /ws path must always return JSON 404,
+  // never the frontend index.html.
+  app.use((req, res, next) => {
+    if (isApiOrWsPath(req.path)) {
+      notFoundHandler(req, res);
+      return;
+    }
+    next();
+  });
+
+  const indexHtmlPath = path.join(webDistDir, 'index.html');
+  if (fs.existsSync(indexHtmlPath)) {
+    app.use(
+      express.static(webDistDir, {
+        index: false,
+        fallthrough: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      }),
+    );
+
+    // Express 5-compatible SPA fallback (no '*' wildcard string).
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+
+      if (hasFileExtension(req.path)) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
+
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(indexHtmlPath, (err) => {
+        if (err) {
+          next(err);
+        }
+      });
+    });
+  }
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(appLogger));

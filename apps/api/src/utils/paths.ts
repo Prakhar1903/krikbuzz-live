@@ -18,3 +18,7 @@ export function getMigrationsDir(): string {
 export function getSeedsDir(): string {
   return path.join(getRepoRoot(), 'database', 'seeds');
 }
+
+export function getWebDistDir(): string {
+  return path.join(getRepoRoot(), 'apps', 'web', 'dist');
+}
