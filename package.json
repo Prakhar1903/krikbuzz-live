@@ -27,7 +27,8 @@
     "db:migrate": "npm run db:migrate --workspace=@krikbuzz/api",
     "db:seed": "npm run db:seed --workspace=@krikbuzz/api",
     "admin:seed": "npm run admin:seed --workspace=@krikbuzz/api",
-    "db:deploy": "npm run db:deploy --workspace=@krikbuzz/api"
+    "db:deploy": "npm run db:deploy --workspace=@krikbuzz/api",
+    "simulate:verify": "npm run simulate:verify --workspace=@krikbuzz/api"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

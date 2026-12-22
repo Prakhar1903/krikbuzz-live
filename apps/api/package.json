@@ -12,7 +12,8 @@
     "db:migrate": "node --env-file-if-exists=../../.env dist/db/migrate.js",
     "db:seed": "node --env-file-if-exists=../../.env dist/db/seed.js",
     "admin:seed": "node --env-file-if-exists=../../.env dist/db/seed-admin.js",
-    "db:deploy": "node --env-file-if-exists=../../.env dist/db/deploy.js"
+    "db:deploy": "node --env-file-if-exists=../../.env dist/db/deploy.js",
+    "simulate:verify": "node --import tsx tests/cricket/run-simulation.ts"
   },
   "dependencies": {
     "@krikbuzz/shared": "*",
