@@ -18,7 +18,9 @@ export default tseslint.config(
     files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
       parserOptions: {
-        projectService: true,
+        projectService: {
+          allowDefaultProject: ['scripts/benchmark/*.ts'],
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -44,7 +46,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/api/tests/**/*.ts', 'apps/web/tests/**/*.ts'],
+    files: ['apps/api/tests/**/*.ts', 'apps/web/tests/**/*.ts', 'scripts/benchmark/**/*.ts'],
     rules: {
       'no-console': 'off',
     },
