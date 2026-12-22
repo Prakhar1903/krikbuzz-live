@@ -21,10 +21,10 @@ export function TeamFlag({ teamName }: { teamName: string }) {
     );
   }
 
-  // Match official proportions (3:2 India, 2:1 Australia) without clipping cantons or stars
+  // Match official proportions (3:2 India, 2:1 Australia) with consistent height
   const frameClass = isWideFlag
-    ? 'h-[34px] w-[68px] sm:h-[40px] sm:w-[80px]'
-    : 'h-[34px] w-[51px] sm:h-[40px] sm:w-[60px]';
+    ? 'h-[26px] w-[52px] sm:h-[36px] sm:w-[72px]'
+    : 'h-[26px] w-[39px] sm:h-[36px] sm:w-[54px]';
 
   return (
     <div className={`scoreboard-flag-frame shrink-0 ${frameClass}`}>

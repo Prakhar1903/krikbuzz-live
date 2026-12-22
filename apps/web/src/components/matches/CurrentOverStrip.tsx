@@ -1,0 +1,178 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import type { PublicBall } from '../../types/liveMatch';
+import { formatFactualCommentary, getDeliveryMarker, type DeliveryTone } from '../../utils/deliveryFormat';
+
+export interface CurrentOverStripProps {
+  readonly deliveries: readonly PublicBall[];
+  readonly playerNamesById: ReadonlyMap<string, string>;
+  readonly overNumber: number | null;
+  readonly lastAnimatedSeq: number | null;
+}
+
+const TONE_CLASSES: Record<DeliveryTone, string> = {
+  dot: 'border border-white/25 bg-white/5 text-slate-200',
+  run: 'border border-white/15 bg-white/15 text-white',
+  four: 'border border-sky-400/50 bg-sky-500/85 text-white font-bold',
+  six: 'border border-violet-300/60 bg-violet-500/90 text-white font-bold',
+  wicket: 'border border-rose-300/60 bg-rose-600 text-white font-bold',
+  extra: 'border border-amber-300/50 bg-amber-500/90 text-slate-950 font-bold',
+  bye: 'border border-cyan-300/50 bg-cyan-500/20 text-cyan-100 font-semibold',
+};
+
+export function CurrentOverStrip({
+  deliveries,
+  playerNamesById,
+  overNumber,
+  lastAnimatedSeq,
+}: CurrentOverStripProps) {
+  const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
+  const detailsId = useId();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedBall = useMemo(
+    () => deliveries.find((b) => b.seq === selectedSeq) ?? null,
+    [deliveries, selectedSeq],
+  );
+
+  useEffect(() => {
+    if (selectedSeq !== null && !selectedBall) {
+      setSelectedSeq(null);
+    }
+  }, [selectedSeq, selectedBall]);
+
+  useEffect(() => {
+    if (selectedSeq === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedSeq(null);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setSelectedSeq(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [selectedSeq]);
+
+  const legalBallsCount = deliveries.filter((d) => d.isLegal).length;
+  const remainingLegalSlots = Math.max(0, 6 - legalBallsCount);
+  const overRuns = deliveries.reduce((acc, d) => acc + d.totalRuns, 0);
+
+  return (
+    <div ref={containerRef} className="relative mt-2.5 border-t border-white/12 pt-2.5 sm:mt-3 sm:pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[12px] font-semibold tracking-[0.06em] text-slate-300 uppercase">
+          <span>{overNumber !== null ? `Over ${overNumber + 1}` : 'This over'}</span>
+          <span aria-hidden="true" className="text-white/35">
+            •
+          </span>
+          <span className="tabular-nums text-white">
+            {overRuns} {overRuns === 1 ? 'run' : 'runs'}
+          </span>
+        </div>
+
+        <div
+          className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1"
+          role="list"
+          aria-label="Current over deliveries"
+        >
+          {deliveries.map((ball) => {
+            const marker = getDeliveryMarker(ball);
+            const isSelected = selectedSeq === ball.seq;
+            const isFresh = lastAnimatedSeq === ball.seq;
+            return (
+              <div key={`${ball.matchId}-${ball.seq}`} role="listitem" className="shrink-0">
+                <button
+                  type="button"
+                  aria-label={marker.ariaLabel}
+                  aria-expanded={isSelected}
+                  aria-controls={isSelected ? detailsId : undefined}
+                  onClick={() => setSelectedSeq((prev) => (prev === ball.seq ? null : ball.seq))}
+                  className={`inline-flex h-8 min-w-8 items-center justify-center rounded-full px-2 font-display text-[13px] tabular-nums transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c5f64a] ${TONE_CLASSES[marker.tone]} ${
+                    isSelected ? 'ring-2 ring-[#c5f64a] ring-offset-1 ring-offset-[#081632]' : ''
+                  } ${isFresh ? 'kb-marker-pop' : ''}`}
+                >
+                  {marker.symbol}
+                </button>
+              </div>
+            );
+          })}
+
+          {Array.from({ length: remainingLegalSlots }).map((_, idx) => (
+            <div key={`slot-${idx}`} role="listitem" className="shrink-0">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-white/20 text-[11px] text-white/30"
+              >
+                ○
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {selectedBall && (
+        <div
+          id={detailsId}
+          role="region"
+          aria-label={`Delivery ${selectedBall.label} details`}
+          className="mt-2.5 rounded-[12px] border border-white/15 bg-[#071124]/95 p-3 text-[13px] text-slate-200 shadow-lg"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-semibold text-white">
+                Ball {selectedBall.label} ·{' '}
+                {playerNamesById.get(selectedBall.bowlerId) ?? selectedBall.bowlerId} to{' '}
+                {playerNamesById.get(selectedBall.batterId) ?? selectedBall.batterId}
+              </p>
+              <p className="mt-0.5 text-slate-300">{formatFactualCommentary(selectedBall).text}</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close delivery details"
+              onClick={() => setSelectedSeq(null)}
+              className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#c5f64a]"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-300 tabular-nums">
+            <span>
+              Runs: <strong className="text-white">{selectedBall.totalRuns}</strong>
+            </span>
+            {selectedBall.extras > 0 && (
+              <span>
+                Extras: <strong className="text-white">{selectedBall.extras}</strong>
+              </span>
+            )}
+            <span>
+              Score:{' '}
+              <strong className="text-white">
+                {selectedBall.scoreAfter.runs}/{selectedBall.scoreAfter.wickets} (
+                {selectedBall.scoreAfter.overs})
+              </strong>
+            </span>
+            {selectedBall.tracking && (
+              <>
+                <span>
+                  Speed: <strong className="text-white">{selectedBall.tracking.speedKmh} km/h</strong>
+                </span>
+                <span className="capitalize">
+                  Length: <strong className="text-white">{selectedBall.tracking.length}</strong>
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

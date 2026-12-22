@@ -1,91 +1,75 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PublicMatch } from '@krikbuzz/shared';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEMO_MATCH_ID } from '@krikbuzz/shared';
 import { Check, Share2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { ErrorState } from '../components/common/ErrorState';
 import { Skeleton } from '../components/common/Skeleton';
 import { AppLayout } from '../components/layout/AppLayout';
-import { MatchCoverage } from '../components/matches/MatchCoverage';
+import { CommentaryFeed } from '../components/matches/CommentaryFeed';
+import { ConnectionStatus } from '../components/matches/ConnectionStatus';
+import { FullScorecard } from '../components/matches/FullScorecard';
+import { InningsInsights } from '../components/matches/InningsInsights';
+import { LiveBatters } from '../components/matches/LiveBatters';
 import { MatchDetails } from '../components/matches/MatchDetails';
+import { MatchNavigation, type MatchTab } from '../components/matches/MatchNavigation';
 import { MatchScoreboard } from '../components/matches/MatchScoreboard';
-import { ApiError } from '../services/api';
-import { fetchMatches, selectDemoMatch } from '../services/matches';
+import { StickyScoreboard } from '../components/matches/StickyScoreboard';
+import { useLiveMatch } from '../hooks/useLiveMatch';
+import { getTeamAbbreviation } from '../utils/format';
+import { computeRunRate, formatCompactChase } from '../utils/scoreFormat';
 
-type LoadState =
-  | { kind: 'loading' }
-  | { kind: 'ready'; match: PublicMatch }
-  | { kind: 'empty' }
-  | { kind: 'missing_demo' }
-  | { kind: 'error'; message: string; offline: boolean };
+function parseTabParam(raw: string | null): MatchTab {
+  if (raw === 'scorecard' || raw === 'info') return raw;
+  return 'live';
+}
 
 export function HomePage() {
-  const [state, setState] = useState<LoadState>({ kind: 'loading' });
-  const [retrying, setRetrying] = useState(false);
+  const { state, announcement, recoveryNotice, retry } = useLiveMatch(DEMO_MATCH_ID);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = parseTabParam(searchParams.get('tab'));
+
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [showSticky, setShowSticky] = useState(false);
+  const scoreboardRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const loadMatch = useCallback(async (isRetry = false) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    if (isRetry) {
-      setRetrying(true);
-    } else {
-      setState({ kind: 'loading' });
-    }
-
-    try {
-      const data = await fetchMatches(controller.signal);
-      if (data.matches.length === 0) {
-        setState({ kind: 'empty' });
-        return;
-      }
-
-      const demo = selectDemoMatch(data.matches);
-      if (!demo) {
-        setState({ kind: 'missing_demo' });
-        return;
-      }
-
-      setState({ kind: 'ready', match: demo });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-      const offline =
-        error instanceof ApiError &&
-        error.kind === 'network' &&
-        typeof navigator !== 'undefined' &&
-        navigator.onLine === false;
-
-      setState({
-        kind: 'error',
-        offline,
-        message: offline
-          ? "You're offline. Check your connection and try again."
-          : "Couldn't load match details. Please try again.",
-      });
-    } finally {
-      if (isRetry) {
-        setRetrying(false);
-      }
-    }
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
-    void loadMatch(false);
-    return () => {
-      abortRef.current?.abort();
-      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-    };
-  }, [loadMatch]);
+    const el = scoreboardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
 
-  useEffect(() => {
-    if (state.kind !== 'error') return;
-    const retry = () => void loadMatch(true);
-    window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
-  }, [state.kind, loadMatch]);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setShowSticky(!entry.isIntersecting);
+        }
+      },
+      { threshold: 0.15, rootMargin: '-68px 0px 0px 0px' },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [state.initialized]);
+
+  const handleSelectTab = useCallback(
+    (tab: MatchTab) => {
+      const next = new URLSearchParams(searchParams);
+      if (tab === 'live') {
+        next.delete('tab');
+      } else {
+        next.set('tab', tab);
+      }
+      setSearchParams(next, { replace: false });
+    },
+    [searchParams, setSearchParams],
+  );
 
   const showShareMessage = useCallback((message: string) => {
     setShareFeedback(message);
@@ -97,10 +81,9 @@ export function HomePage() {
 
   const handleShare = useCallback(async () => {
     const shareUrl = window.location.href;
-    const matchTitle =
-      state.kind === 'ready'
-        ? `${state.match.teamA} vs ${state.match.teamB} — Krikbuzz Live`
-        : 'Krikbuzz Live — Match Centre';
+    const matchTitle = state.scorecard
+      ? `${state.scorecard.match.teamA} vs ${state.scorecard.match.teamB} — Krikbuzz Live`
+      : 'Krikbuzz Live — Match Centre';
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
@@ -111,10 +94,7 @@ export function HomePage() {
         });
         return;
       } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          return;
-        }
-        // Fall through to clipboard fallback on non-cancel share failures.
+        if (error instanceof DOMException && error.name === 'AbortError') return;
       }
     }
 
@@ -124,29 +104,160 @@ export function HomePage() {
         showShareMessage('Match link copied');
         return;
       } catch {
-        showShareMessage('Could not copy link');
+        showShareMessage('Copy unavailable');
         return;
       }
     }
 
-    showShareMessage('Copy the URL from your browser bar');
-  }, [showShareMessage, state]);
+    showShareMessage('Share not supported');
+  }, [showShareMessage, state.scorecard]);
+
+  // Build player ID -> display name lookup from authoritative scorecard data.
+  const playerNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    const sc = state.scorecard;
+    if (!sc) return map;
+
+    const addInnings = (inn: NonNullable<typeof sc.currentInnings> | (typeof sc.completedInnings)[number]) => {
+      for (const b of inn.battingScorecard) map.set(b.playerId, b.name);
+      for (const bw of inn.bowlingScorecard) map.set(bw.playerId, bw.name);
+      for (const fow of inn.fallOfWickets) map.set(fow.dismissedBatterId, fow.dismissedBatterName);
+    };
+
+    for (const c of sc.completedInnings) addInnings(c);
+    if (sc.currentInnings) {
+      addInnings(sc.currentInnings);
+      map.set(sc.currentInnings.striker.id, sc.currentInnings.striker.name);
+      map.set(sc.currentInnings.nonStriker.id, sc.currentInnings.nonStriker.name);
+      map.set(sc.currentInnings.currentBowler.id, sc.currentInnings.currentBowler.name);
+    }
+    return map;
+  }, [state.scorecard]);
+
+  const scorecard = state.scorecard;
+  const overlay = state.liveOverlay;
+  const currentInnings = scorecard?.currentInnings ?? null;
+  const completedInnings = scorecard?.completedInnings ?? [];
+
+  const activeRuns = overlay?.runs ?? currentInnings?.runs ?? null;
+  const activeWickets = overlay?.wickets ?? currentInnings?.wickets ?? null;
+  const activeLegalBalls = overlay?.legalBalls ?? currentInnings?.legalBalls ?? null;
+  const activeOvers = overlay?.overs ?? currentInnings?.overs ?? null;
+  const activeRunRate =
+    activeRuns !== null && activeLegalBalls !== null
+      ? computeRunRate(activeRuns, activeLegalBalls)
+      : currentInnings?.currentRunRate ?? null;
+  const activeInningsNumber = overlay?.innings ?? currentInnings?.inningsNumber ?? null;
+  const activeBattingTeam =
+    currentInnings && (!overlay || overlay.innings === currentInnings.inningsNumber)
+      ? currentInnings.battingTeam
+      : activeInningsNumber === 2
+        ? scorecard?.match.teamB ?? 'Australia'
+        : scorecard?.match.teamA ?? 'India';
+
+  const battingTeamByInnings = useMemo(() => {
+    const map = new Map<1 | 2, string>();
+    for (const c of completedInnings) {
+      map.set(c.inningsNumber, c.battingTeam);
+    }
+    if (currentInnings) {
+      map.set(currentInnings.inningsNumber, currentInnings.battingTeam);
+    }
+    return map;
+  }, [completedInnings, currentInnings]);
+
+  const firstInningsSummary = useMemo(
+    () => completedInnings.find((i) => i.inningsNumber === 1) ?? null,
+    [completedInnings],
+  );
+
+  const freeHitPending = overlay?.freeHitPending ?? currentInnings?.freeHitPending ?? false;
+
+  useEffect(() => {
+    if (!scorecard) return;
+    if (scorecard.match.status === 'live' && activeRuns !== null && activeWickets !== null) {
+      const abbr = getTeamAbbreviation(activeBattingTeam);
+      document.title = `${abbr} ${activeRuns}/${activeWickets} (${activeOvers ?? '0.0'}) — ${scorecard.match.teamA} vs ${scorecard.match.teamB} | Krikbuzz Live`;
+    } else {
+      document.title = `${scorecard.match.teamA} vs ${scorecard.match.teamB} | Krikbuzz Live`;
+    }
+  }, [activeBattingTeam, activeOvers, activeRuns, activeWickets, scorecard]);
+  const staleInningsPending =
+    overlay !== null &&
+    scorecard !== null &&
+    (overlay.cycleId !== scorecard.match.cycleId ||
+      (currentInnings !== null && overlay.innings !== currentInnings.inningsNumber));
+
+  const stickySituation = useMemo(() => {
+    if (!scorecard) return '';
+    if (scorecard.match.status === 'completed' && scorecard.result) {
+      return scorecard.result.description;
+    }
+    if (
+      activeInningsNumber === 2 &&
+      currentInnings?.target !== null &&
+      currentInnings?.target !== undefined &&
+      activeRuns !== null
+    ) {
+      const legalBalls = overlay?.legalBalls ?? currentInnings.legalBalls;
+      return formatCompactChase({
+        runsRequired: Math.max(0, currentInnings.target - activeRuns),
+        ballsRemaining: Math.max(0, 120 - legalBalls),
+      });
+    }
+    return `${activeBattingTeam} batting`;
+  }, [activeBattingTeam, activeInningsNumber, activeRuns, currentInnings, overlay, scorecard]);
 
   return (
     <AppLayout>
-      <div className="container-shell py-4 sm:py-5">
-        {/* Compact editorial heading row */}
-        <div className="mb-3.5 flex items-center justify-between gap-3 sm:mb-4">
-          <h1 className="font-display text-[26px] leading-none font-extrabold tracking-[0.01em] text-[var(--text-primary)] uppercase sm:text-[32px]">
-            Match Centre
-          </h1>
+      {/* Polite screen-reader live announcement for newly committed deliveries */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+
+      {scorecard && (
+        <StickyScoreboard
+          visible={showSticky}
+          matchStatus={scorecard.match.status}
+          connectionStatus={state.connectionStatus}
+          battingTeam={activeBattingTeam}
+          runs={activeRuns}
+          wickets={activeWickets}
+          overs={activeOvers}
+          currentRunRate={activeRunRate}
+          situationText={stickySituation}
+          onReturnToTop={() => {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      )}
+
+      <div className="container-shell space-y-3 py-3 sm:space-y-5 sm:py-5">
+        {/* Compact editorial match heading row */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="text-[20px] font-bold tracking-[-0.02em] text-[var(--text-primary)] sm:text-[24px]">
+              {scorecard ? `${scorecard.match.teamA} vs ${scorecard.match.teamB}` : 'Match Centre'}
+            </h1>
+            {state.initialized && (
+              <ConnectionStatus status={state.connectionStatus} onRetry={retry} compact />
+            )}
+            {recoveryNotice && (
+              <span
+                role="status"
+                className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[12px] font-medium text-emerald-600 dark:text-emerald-300"
+              >
+                {recoveryNotice}
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-2.5">
             {shareFeedback && (
               <span
                 role="status"
                 aria-live="polite"
-                className="hidden items-center gap-1 rounded-[8px] border border-[var(--success-border)] bg-[var(--success-soft)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--success)] sm:inline-flex"
+                className="inline-flex items-center gap-1 rounded-[var(--radius-control)] border border-[var(--success-border)] bg-[var(--success-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--success)]"
               >
                 <Check size={13} aria-hidden="true" />
                 {shareFeedback}
@@ -155,107 +266,145 @@ export function HomePage() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => void handleShare()}
+              onClick={handleShare}
+              disabled={!scorecard}
               aria-label="Share match link"
             >
-              {shareFeedback ? (
-                <Check size={15} aria-hidden="true" className="text-[var(--success)]" />
-              ) : (
-                <Share2 size={15} aria-hidden="true" />
-              )}
-              <span className="sm:hidden">{shareFeedback ? 'Copied' : 'Share'}</span>
-              <span className="hidden sm:inline">Share match</span>
+              <Share2 size={14} aria-hidden="true" />
+              <span>Share</span>
             </Button>
           </div>
         </div>
 
-        {/* Accessible share status for mobile */}
-        {shareFeedback && (
-          <p
-            role="status"
-            aria-live="polite"
-            className="mb-3 text-[13px] font-medium text-[var(--success)] sm:hidden"
-          >
-            {shareFeedback}
-          </p>
-        )}
-
-        {state.kind === 'loading' && (
-          <div
-            aria-busy="true"
-            aria-label="Loading match details"
-            className="space-y-5 sm:space-y-6"
-          >
-            <Skeleton className="h-[214px] w-full rounded-[16px] sm:h-[252px] md:rounded-[20px] lg:h-[268px]" />
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(290px,1fr)] lg:gap-6">
-              <Skeleton className="h-[280px] w-full rounded-[14px]" />
-              <div className="space-y-5">
-                <Skeleton className="h-[230px] w-full rounded-[14px]" />
-                <Skeleton className="h-[146px] w-full rounded-[14px]" />
+        {/* Initial loading skeleton */}
+        {!state.initialized && !state.errorMessage && (
+          <div className="space-y-5" aria-label="Loading match">
+            <div className="scoreboard-shell p-5 sm:p-7">
+              <div className="flex items-center justify-between">
+                <Skeleton className="h-4 w-32 bg-white/15" />
+                <Skeleton className="h-5 w-20 rounded-full bg-white/15" />
               </div>
+              <div className="my-6 flex items-center justify-between gap-4">
+                <Skeleton className="h-16 w-40 bg-white/15" />
+                <Skeleton className="h-16 w-40 bg-white/15" />
+              </div>
+              <Skeleton className="h-4 w-56 bg-white/15" />
+            </div>
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.8fr)_minmax(280px,1fr)]">
+              <Skeleton className="h-64 w-full" />
+              <Skeleton className="h-64 w-full" />
             </div>
           </div>
         )}
 
-        {state.kind === 'error' && (
+        {/* Initial bootstrap error */}
+        {!state.initialized && state.errorMessage && (
           <ErrorState
-            title={state.offline ? "You're offline" : 'Match unavailable'}
-            message={state.message}
-            offline={state.offline}
-            retrying={retrying}
-            onRetry={() => void loadMatch(true)}
+            title={state.connectionStatus === 'offline' ? "You're offline" : 'Unable to load match'}
+            message={state.errorMessage}
+            onRetry={retry}
           />
         )}
 
-        {state.kind === 'empty' && (
-          <section className="surface-card flex flex-col items-center justify-center px-6 py-14 text-center">
-            <h2 className="text-[19px] font-semibold text-[var(--text-primary)]">
-              No matches available
-            </h2>
-            <p className="mt-1.5 max-w-[40ch] text-[14.5px] text-[var(--text-secondary)]">
-              No fixtures are currently listed in the match centre. Check back shortly.
-            </p>
-            <Button
-              variant="secondary"
-              size="md"
-              loading={retrying}
-              onClick={() => void loadMatch(true)}
-              className="mt-5"
-            >
-              Refresh matches
-            </Button>
-          </section>
-        )}
+        {/* Ready match UI */}
+        {scorecard && (
+          <>
+            {(state.connectionStatus === 'offline' || state.connectionStatus === 'unavailable') && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-4 py-2.5 text-[13px] text-[var(--warning)]"
+              >
+                <span>
+                  {state.connectionStatus === 'offline'
+                    ? "You're offline. Showing the last received score."
+                    : 'Live connection temporarily unavailable. Showing last received score.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={retry}
+                  className="font-semibold underline underline-offset-2"
+                >
+                  Reconnect
+                </button>
+              </div>
+            )}
 
-        {state.kind === 'missing_demo' && (
-          <section className="surface-card flex flex-col items-center justify-center px-6 py-14 text-center">
-            <h2 className="text-[19px] font-semibold text-[var(--text-primary)]">
-              Featured match not found
-            </h2>
-            <p className="mt-1.5 max-w-[42ch] text-[14.5px] text-[var(--text-secondary)]">
-              The featured demo match is not currently available from the server.
-            </p>
-            <Button
-              variant="secondary"
-              size="md"
-              loading={retrying}
-              onClick={() => void loadMatch(true)}
-              className="mt-5"
-            >
-              Retry
-            </Button>
-          </section>
-        )}
-
-        {state.kind === 'ready' && (
-          <div className="animate-page-enter space-y-4 sm:space-y-5">
-            <MatchScoreboard match={state.match} />
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(296px,1fr)] lg:gap-5">
-              <MatchCoverage status={state.match.status} />
-              <MatchDetails match={state.match} />
+            <div ref={scoreboardRef}>
+              <MatchScoreboard
+                match={scorecard.match}
+                currentInnings={currentInnings}
+                completedInnings={completedInnings}
+                liveOverlay={overlay}
+                feedDeliveries={state.feedDeliveries}
+                result={scorecard.result}
+                connectionStatus={state.connectionStatus}
+                lastAnimatedSeq={state.lastAnimatedSeq}
+                playerNamesById={playerNamesById}
+              />
             </div>
-          </div>
+
+            <MatchNavigation activeTab={activeTab} onSelectTab={handleSelectTab} />
+
+            <div
+              role="tabpanel"
+              id={`tabpanel-${activeTab}`}
+              aria-labelledby={`tab-${activeTab}`}
+            >
+              {activeTab === 'live' && (
+                <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(290px,1fr)]">
+                  <div className="min-w-0 space-y-5">
+                    <LiveBatters
+                      innings={currentInnings}
+                      freeHitPending={freeHitPending}
+                      staleInningsPending={staleInningsPending}
+                    />
+                    <CommentaryFeed
+                      deliveriesOldestFirst={state.feedDeliveries}
+                      playerNamesById={playerNamesById}
+                      battingTeamByInnings={battingTeamByInnings}
+                      firstInningsSummary={firstInningsSummary}
+                      lastAnimatedSeq={state.lastAnimatedSeq}
+                    />
+                  </div>
+
+                  <div className="min-w-0 space-y-5 lg:sticky lg:top-[128px]">
+                    <InningsInsights
+                      innings={currentInnings}
+                      liveOverlay={overlay}
+                      feedDeliveries={state.feedDeliveries}
+                    />
+                    <MatchDetails
+                      match={scorecard.match}
+                      cycleNumber={scorecard.match.cycleNumber}
+                      inningsNumber={activeInningsNumber}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'scorecard' && (
+                <FullScorecard
+                  currentInnings={currentInnings}
+                  completedInnings={completedInnings}
+                  result={scorecard.result}
+                  teamA={scorecard.match.teamA}
+                  teamB={scorecard.match.teamB}
+                  playerNamesById={playerNamesById}
+                />
+              )}
+
+              {activeTab === 'info' && (
+                <MatchDetails
+                  match={scorecard.match}
+                  cycleNumber={scorecard.match.cycleNumber}
+                  inningsNumber={activeInningsNumber}
+                  currentInnings={currentInnings}
+                  completedInnings={completedInnings}
+                  showSquads
+                />
+              )}
+            </div>
+          </>
         )}
       </div>
     </AppLayout>
