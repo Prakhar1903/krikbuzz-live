@@ -36,6 +36,11 @@ const tokenLifetime = z
     return seconds;
   });
 
+const booleanFlagSchema = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((value) => value === 'true');
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -58,7 +63,14 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
   READINESS_TIMEOUT_MS: z.coerce.number().int().min(100).max(10000).default(2000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  SIMULATOR_ENABLED: booleanFlagSchema,
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(1000).max(2700).default(2500),
+  SIMULATOR_MATCH_ID: z.string().trim().min(1).default('demo'),
+  SIMULATOR_SEED: z.coerce.number().int().min(0).max(4294967295).default(20261221),
+  SIMULATOR_RECOVERY_POLICY: z.enum(['fail', 'abort_and_restart']).default('fail'),
 });
+
+export type SimulatorRecoveryPolicy = 'fail' | 'abort_and_restart';
 
 export interface AppConfig {
   nodeEnv: 'development' | 'test' | 'production';
@@ -73,6 +85,11 @@ export interface AppConfig {
   authRateLimitMax: number;
   readinessTimeoutMs: number;
   logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+  simulatorEnabled: boolean;
+  simulatorIntervalMs: number;
+  simulatorMatchId: string;
+  simulatorSeed: number;
+  simulatorRecoveryPolicy: SimulatorRecoveryPolicy;
 }
 
 export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -102,6 +119,11 @@ export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfi
     authRateLimitMax: data.AUTH_RATE_LIMIT_MAX,
     readinessTimeoutMs: data.READINESS_TIMEOUT_MS,
     logLevel: data.LOG_LEVEL,
+    simulatorEnabled: data.SIMULATOR_ENABLED,
+    simulatorIntervalMs: data.SIMULATOR_INTERVAL_MS,
+    simulatorMatchId: data.SIMULATOR_MATCH_ID,
+    simulatorSeed: data.SIMULATOR_SEED,
+    simulatorRecoveryPolicy: data.SIMULATOR_RECOVERY_POLICY,
   };
 }
 

@@ -15,6 +15,14 @@ import { createAuthRateLimiter } from './middleware/rate-limit.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
+import {
+  createSimulatorScheduler,
+  type SimulatorScheduler,
+} from './modules/simulator/simulator.scheduler.js';
+import {
+  createSimulatorService,
+  type SimulatorService,
+} from './modules/simulator/simulator.service.js';
 import { getWebDistDir } from './utils/paths.js';
 import type { ApiErrorBody } from '@krikbuzz/shared';
 
@@ -23,6 +31,10 @@ export interface CreateAppDependencies {
   pool: Pool;
   logger?: Logger;
   webDistDir?: string;
+  simulatorService?: SimulatorService;
+  simulatorScheduler?: SimulatorScheduler;
+  replayBatchSize?: number;
+  onReplayBatchSent?: (batchIndex: number) => void | Promise<void>;
 }
 
 function isApiOrWsPath(pathname: string): boolean {
@@ -43,9 +55,33 @@ export function createApp({
   pool,
   logger,
   webDistDir = getWebDistDir(),
+  simulatorService,
+  simulatorScheduler,
+  replayBatchSize,
+  onReplayBatchSent,
 }: CreateAppDependencies): Express {
   const app = express();
   const appLogger = logger ?? createLogger(config.logLevel);
+
+  const simService =
+    simulatorService ??
+    createSimulatorService({
+      pool,
+      logger: appLogger,
+      defaultSeed: config.simulatorSeed,
+      intervalMs: config.simulatorIntervalMs,
+      recoveryPolicy: config.simulatorRecoveryPolicy,
+    });
+
+  const simScheduler =
+    simulatorScheduler ??
+    createSimulatorScheduler({
+      service: simService,
+      logger: appLogger,
+      matchId: config.simulatorMatchId,
+      intervalMs: config.simulatorIntervalMs,
+      enabled: config.simulatorEnabled,
+    });
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
@@ -130,13 +166,25 @@ export function createApp({
     ),
   );
 
-  app.use('/api/matches', createMatchesRouter(pool));
+  app.use(
+    '/api/matches',
+    createMatchesRouter({
+      pool,
+      logger: appLogger,
+      authenticate,
+      simulatorService: simService,
+      simulatorScheduler: simScheduler,
+      replayBatchSize,
+      onReplayBatchSent,
+    }),
+  );
 
   app.use(
     '/api/admin',
     createAdminRouter(pool, authenticate, {
       nodeEnv: config.nodeEnv,
       readinessTimeoutMs: config.readinessTimeoutMs,
+      simulatorScheduler: simScheduler,
     }),
   );
 

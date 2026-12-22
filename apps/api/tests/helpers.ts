@@ -51,6 +51,11 @@ export function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     authRateLimitMax: 200,
     readinessTimeoutMs: 1000,
     logLevel: 'silent',
+    simulatorEnabled: false,
+    simulatorIntervalMs: 2500,
+    simulatorMatchId: 'demo',
+    simulatorSeed: 20261221,
+    simulatorRecoveryPolicy: 'fail',
     ...overrides,
   };
 }
@@ -74,7 +79,9 @@ export async function prepareTestDatabase(pool: Pool): Promise<void> {
   try {
     // Check the exact connection used for the reset, before modifying any data.
     await verifyTestDatabase(client);
-    await client.query('TRUNCATE TABLE balls, match_cycles, users, matches RESTART IDENTITY');
+    await client.query(
+      'TRUNCATE TABLE balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
+    );
   } finally {
     client.release();
   }

@@ -2,11 +2,37 @@ import { createApp } from './app.js';
 import { loadAppConfig } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { createDatabasePool } from './db/pool.js';
+import { createSimulatorScheduler } from './modules/simulator/simulator.scheduler.js';
+import { createSimulatorService } from './modules/simulator/simulator.service.js';
+import { createWsHub } from './modules/ws/index.js';
 
 const config = loadAppConfig();
 const logger = createLogger(config.logLevel);
 const pool = createDatabasePool(config.databaseUrl, logger);
-const app = createApp({ config, pool, logger });
+
+const simulatorService = createSimulatorService({
+  pool,
+  logger,
+  defaultSeed: config.simulatorSeed,
+  intervalMs: config.simulatorIntervalMs,
+  recoveryPolicy: config.simulatorRecoveryPolicy,
+});
+
+const simulatorScheduler = createSimulatorScheduler({
+  service: simulatorService,
+  logger,
+  matchId: config.simulatorMatchId,
+  intervalMs: config.simulatorIntervalMs,
+  enabled: config.simulatorEnabled,
+});
+
+const app = createApp({
+  config,
+  pool,
+  logger,
+  simulatorService,
+  simulatorScheduler,
+});
 
 const server = app.listen(config.port, config.host, () => {
   logger.info(
@@ -18,6 +44,14 @@ const server = app.listen(config.port, config.host, () => {
     },
     'Krikbuzz API server listening',
   );
+  simulatorScheduler.start();
+});
+
+const wsHub = createWsHub({
+  pool,
+  logger,
+  server,
+  simulatorService,
 });
 
 let shuttingDown = false;
@@ -35,6 +69,13 @@ async function shutdown(signal: string): Promise<void> {
   forceExitTimer.unref();
 
   try {
+    // Stop scheduling new deliveries and wait for any active DB transaction
+    // before closing WebSocket connections and the PostgreSQL pool.
+    await simulatorScheduler.stop();
+
+    await wsHub.stop();
+    logger.info('WebSocket hub closed');
+
     await new Promise<void>((resolve, reject) => {
       server.close((error) => {
         if (error) reject(error);

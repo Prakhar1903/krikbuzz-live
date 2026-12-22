@@ -138,9 +138,10 @@ describe('Health, readiness, matches, error handling, and database constraints',
     await pool.query(
       `INSERT INTO balls (
          match_id, cycle_id, seq, innings, over_number, ball_number,
-         batter, non_striker, bowler, runs_off_bat, extras, extras_type,
-         total_runs, is_legal, is_wicket
-       ) VALUES ($1, $2, $3, 1, 0, 1, 'Rohit Sharma', 'Virat Kohli', 'Mitchell Starc', 4, 0, NULL, 4, true, false)`,
+         batter, non_striker, bowler, runs_off_bat, penalty_runs, runs_run,
+         extras, extras_type, total_runs, is_legal, is_wicket, is_free_hit,
+         score_after_runs, score_after_wickets, score_after_legal_balls
+       ) VALUES ($1, $2, $3, 1, 0, 1, 'Rohit Sharma', 'Virat Kohli', 'Mitchell Starc', 4, 0, 0, 0, NULL, 4, true, false, false, 4, 0, 1)`,
       ['demo', cycleId, 1],
     );
 
@@ -148,9 +149,10 @@ describe('Health, readiness, matches, error handling, and database constraints',
       pool.query(
         `INSERT INTO balls (
            match_id, cycle_id, seq, innings, over_number, ball_number,
-           batter, non_striker, bowler, runs_off_bat, extras, extras_type,
-           total_runs, is_legal, is_wicket
-         ) VALUES ($1, $2, $3, 1, 0, 2, 'Rohit Sharma', 'Virat Kohli', 'Mitchell Starc', 1, 0, NULL, 1, true, false)`,
+           batter, non_striker, bowler, runs_off_bat, penalty_runs, runs_run,
+           extras, extras_type, total_runs, is_legal, is_wicket, is_free_hit,
+           score_after_runs, score_after_wickets, score_after_legal_balls
+         ) VALUES ($1, $2, $3, 1, 0, 2, 'Rohit Sharma', 'Virat Kohli', 'Mitchell Starc', 1, 0, 1, 0, NULL, 1, true, false, false, 5, 0, 2)`,
         ['demo', cycleId, 1],
       ),
     ).rejects.toMatchObject({ code: '23505' });
@@ -174,9 +176,10 @@ describe('Health, readiness, matches, error handling, and database constraints',
     await pool.query(
       `INSERT INTO balls (
          match_id, cycle_id, seq, innings, over_number, ball_number,
-         batter, non_striker, bowler, runs_off_bat, extras, extras_type,
-         total_runs, is_legal, is_wicket
-       ) VALUES ('demo', $1, 10, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 0, 0, NULL, 0, true, false)`,
+         batter, non_striker, bowler, runs_off_bat, penalty_runs, runs_run,
+         extras, extras_type, total_runs, is_legal, is_wicket, is_free_hit,
+         score_after_runs, score_after_wickets, score_after_legal_balls
+       ) VALUES ('demo', $1, 10, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 0, 0, 0, 0, NULL, 0, true, false, false, 0, 0, 1)`,
       [cycle1Id],
     );
 
@@ -184,9 +187,10 @@ describe('Health, readiness, matches, error handling, and database constraints',
       pool.query(
         `INSERT INTO balls (
            match_id, cycle_id, seq, innings, over_number, ball_number,
-           batter, non_striker, bowler, runs_off_bat, extras, extras_type,
-           total_runs, is_legal, is_wicket
-         ) VALUES ('demo', $1, 10, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 1, 0, NULL, 1, true, false)`,
+           batter, non_striker, bowler, runs_off_bat, penalty_runs, runs_run,
+           extras, extras_type, total_runs, is_legal, is_wicket, is_free_hit,
+           score_after_runs, score_after_wickets, score_after_legal_balls
+         ) VALUES ('demo', $1, 10, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 1, 0, 1, 0, NULL, 1, true, false, false, 1, 0, 1)`,
         [cycle2Id],
       ),
     ).rejects.toMatchObject({ code: '23505' });
@@ -203,18 +207,20 @@ describe('Health, readiness, matches, error handling, and database constraints',
     await pool.query(
       `INSERT INTO balls (
          match_id, cycle_id, seq, innings, over_number, ball_number,
-         batter, non_striker, bowler, runs_off_bat, extras, extras_type,
-         total_runs, is_legal, is_wicket
-       ) VALUES ('demo', $1, 1, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 0, 1, 'wide', 1, false, false)`,
+         batter, non_striker, bowler, runs_off_bat, penalty_runs, runs_run,
+         extras, extras_type, total_runs, is_legal, is_wicket, is_free_hit,
+         score_after_runs, score_after_wickets, score_after_legal_balls
+       ) VALUES ('demo', $1, 1, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 0, 1, 0, 1, 'wide', 1, false, false, false, 1, 0, 0)`,
       [cycleId],
     );
 
     await pool.query(
       `INSERT INTO balls (
          match_id, cycle_id, seq, innings, over_number, ball_number,
-         batter, non_striker, bowler, runs_off_bat, extras, extras_type,
-         total_runs, is_legal, is_wicket
-       ) VALUES ('demo', $1, 2, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 0, 1, 'no_ball', 1, false, false)`,
+         batter, non_striker, bowler, runs_off_bat, penalty_runs, runs_run,
+         extras, extras_type, total_runs, is_legal, is_wicket, is_free_hit,
+         score_after_runs, score_after_wickets, score_after_legal_balls
+       ) VALUES ('demo', $1, 2, 1, 0, 1, 'Batter A', 'Batter B', 'Bowler A', 0, 1, 0, 1, 'no_ball', 1, false, false, false, 2, 0, 0)`,
       [cycleId],
     );
 
