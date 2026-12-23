@@ -1,10 +1,25 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { WebSocket } from 'ws';
+import type {
+  PredictionSettlementNotification,
+  PredictionUpdateReason,
+} from '../predictions/predictions.settlement.js';
 import type { PublicBall } from '../simulator/simulator.types.js';
 
 export interface WsBallFrame extends PublicBall {
   readonly type: 'ball';
+}
+
+export interface WsPredictionsUpdatedFrame {
+  readonly type: 'predictions_updated';
+  readonly matchId: string;
+  readonly asOfSeq: number;
+  readonly cycleNumber: number;
+  readonly innings: 1 | 2;
+  readonly over: number;
+  readonly reason: PredictionUpdateReason;
+  readonly leaderboardChanged: boolean;
 }
 
 export interface WsErrorFrame {
@@ -37,7 +52,10 @@ export interface WsHub {
     socket: Duplex,
     head: Buffer,
   ) => void;
-  readonly notifyMatch: (matchId: string) => void;
+  readonly notifyMatch: (
+    matchId: string,
+    predictionUpdate?: PredictionSettlementNotification | null,
+  ) => void;
   readonly stop: () => Promise<void>;
   readonly getStats: () => WsHubStats;
 }

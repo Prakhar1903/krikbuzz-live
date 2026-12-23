@@ -1,4 +1,5 @@
 import type { CommentaryStatus, ExtrasType } from '@krikbuzz/shared';
+import type { PredictionSettlementNotification } from '../predictions/predictions.settlement.js';
 import type {
   DeliveryLength,
   DomainEvent,
@@ -97,6 +98,7 @@ export interface CommittedDeliveryEvent {
   readonly cycleNumber: number;
   readonly ball: PublicBall;
   readonly events: readonly DomainEvent[];
+  readonly predictionUpdate?: PredictionSettlementNotification | null;
 }
 
 export type DeliveryListener = (event: CommittedDeliveryEvent) => void | Promise<void>;

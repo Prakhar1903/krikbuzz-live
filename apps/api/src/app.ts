@@ -9,12 +9,22 @@ import type { Pool } from 'pg';
 import type { AppConfig } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { checkDatabaseReadiness } from './db/pool.js';
-import { createAuthenticateMiddleware } from './middleware/auth.js';
+import { createAuthenticateMiddleware, createOptionalAuthenticateMiddleware } from './middleware/auth.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { createAuthRateLimiter } from './middleware/rate-limit.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import {
+  createLeaderboardRouter,
+  createLeaderboardService,
+  type LeaderboardService,
+} from './modules/leaderboard/index.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
+import {
+  createPredictionsRouter,
+  createPredictionsService,
+  type PredictionsService,
+} from './modules/predictions/index.js';
 import {
   createSimulatorScheduler,
   type SimulatorScheduler,
@@ -33,6 +43,8 @@ export interface CreateAppDependencies {
   webDistDir?: string;
   simulatorService?: SimulatorService;
   simulatorScheduler?: SimulatorScheduler;
+  predictionsService?: PredictionsService;
+  leaderboardService?: LeaderboardService;
   replayBatchSize?: number;
   onReplayBatchSent?: (batchIndex: number) => void | Promise<void>;
 }
@@ -57,6 +69,8 @@ export function createApp({
   webDistDir = getWebDistDir(),
   simulatorService,
   simulatorScheduler,
+  predictionsService,
+  leaderboardService,
   replayBatchSize,
   onReplayBatchSent,
 }: CreateAppDependencies): Express {
@@ -148,10 +162,13 @@ export function createApp({
   });
 
   const authenticate = createAuthenticateMiddleware(pool, config.jwtSecret);
+  const optionalAuthenticate = createOptionalAuthenticateMiddleware(pool, config.jwtSecret);
   const authRateLimiter = createAuthRateLimiter(
     config.authRateLimitWindowMs,
     config.authRateLimitMax,
   );
+  const predService = predictionsService ?? createPredictionsService(pool);
+  const lbService = leaderboardService ?? createLeaderboardService(pool);
 
   app.use(
     '/api/auth',
@@ -164,6 +181,23 @@ export function createApp({
       authenticate,
       authRateLimiter,
     ),
+  );
+
+  app.use(
+    '/api/matches/:id/predictions',
+    createPredictionsRouter({
+      predictionsService: predService,
+      authenticate,
+      optionalAuthenticate,
+    }),
+  );
+
+  app.use(
+    '/api/matches/:id/leaderboard',
+    createLeaderboardRouter({
+      leaderboardService: lbService,
+      optionalAuthenticate,
+    }),
   );
 
   app.use(

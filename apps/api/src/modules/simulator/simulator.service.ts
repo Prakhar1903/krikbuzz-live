@@ -14,6 +14,10 @@ import {
   type MatchState,
 } from '../cricket/index.js';
 import {
+  settlePredictionsInTransaction,
+  type PredictionSettlementNotification,
+} from '../predictions/predictions.settlement.js';
+import {
   mapBallRowToPublicBall,
   parsePgBigIntToSafeNumber,
   parseUnsigned32BitRngState,
@@ -279,6 +283,18 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         });
       }
 
+      const predictionUpdate: PredictionSettlementNotification | null =
+        await settlePredictionsInTransaction(client, {
+          matchId,
+          cycleNumber,
+          seq,
+          deliveryInnings: result.delivery.innings,
+          deliveryOver: result.delivery.over,
+          overStarted: state.currentInningsState.currentOverDeliveries.length === 0,
+          events: result.events,
+          abortedCycleNumber: null,
+        });
+
       await upsertRuntimeState(client, {
         matchId,
         cycleId,
@@ -301,6 +317,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         cycleNumber,
         ball: publicBall,
         events: result.events,
+        predictionUpdate,
       };
 
       if (recoveryLog) {

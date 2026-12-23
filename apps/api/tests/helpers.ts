@@ -80,7 +80,7 @@ export async function prepareTestDatabase(pool: Pool): Promise<void> {
     // Check the exact connection used for the reset, before modifying any data.
     await verifyTestDatabase(client);
     await client.query(
-      'TRUNCATE TABLE balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
+      'TRUNCATE TABLE predictions, balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
     );
   } finally {
     client.release();

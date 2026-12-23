@@ -6,8 +6,16 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { ApiErrorBody } from '@krikbuzz/shared';
 import { AppError } from '../../utils/errors.js';
 import { fetchBallBatch, getMatchHighWaterSeq } from '../matches/matches.queries.js';
+import type { PredictionSettlementNotification } from '../predictions/predictions.settlement.js';
 import type { SimulatorService } from '../simulator/simulator.service.js';
-import type { WsBallFrame, WsErrorFrame, WsHub, WsHubOptions, WsHubStats } from './ws.types.js';
+import type {
+  WsBallFrame,
+  WsErrorFrame,
+  WsHub,
+  WsHubOptions,
+  WsHubStats,
+  WsPredictionsUpdatedFrame,
+} from './ws.types.js';
 import { parseWsUpgradeRequest } from './ws.validation.js';
 
 const DEFAULT_REPLAY_BATCH_SIZE = 500;
@@ -22,10 +30,38 @@ interface WsConnection {
   readonly id: number;
   readonly matchId: string;
   readonly socket: WebSocket;
+  readonly subscribePredictions: boolean;
   cursor: number;
   state: 'replaying' | 'live' | 'closed';
   replayPendingNotify: boolean;
+  pendingPredictionUpdate: WsPredictionsUpdatedFrame | null;
   isAlive: boolean;
+}
+
+function toPredictionsUpdatedFrame(
+  notification: PredictionSettlementNotification,
+): WsPredictionsUpdatedFrame {
+  return {
+    type: 'predictions_updated',
+    matchId: notification.matchId,
+    asOfSeq: notification.asOfSeq,
+    cycleNumber: notification.cycleNumber,
+    innings: notification.innings,
+    over: notification.over,
+    reason: notification.reason,
+    leaderboardChanged: notification.leaderboardChanged,
+  };
+}
+
+function coalescePredictionUpdate(
+  existing: WsPredictionsUpdatedFrame | null,
+  next: WsPredictionsUpdatedFrame,
+): WsPredictionsUpdatedFrame {
+  if (!existing) return next;
+  const leaderboardChanged = existing.leaderboardChanged || next.leaderboardChanged;
+  return next.asOfSeq >= existing.asOfSeq
+    ? { ...next, leaderboardChanged }
+    : { ...existing, leaderboardChanged };
 }
 
 interface MatchDispatcherState {
@@ -219,6 +255,11 @@ export function createWsHub(deps: {
         }
 
         conn.state = 'live';
+        if (conn.subscribePredictions && conn.pendingPredictionUpdate && conn.cursor >= conn.pendingPredictionUpdate.asOfSeq) {
+          const frame = conn.pendingPredictionUpdate;
+          conn.pendingPredictionUpdate = null;
+          trySendImmediate(conn, JSON.stringify(frame));
+        }
         return;
       }
     } catch (error) {
@@ -288,6 +329,19 @@ export function createWsHub(deps: {
           }
         }
 
+        for (const conn of liveConns) {
+          if (
+            conn.subscribePredictions &&
+            conn.state === 'live' &&
+            conn.pendingPredictionUpdate &&
+            conn.cursor >= conn.pendingPredictionUpdate.asOfSeq
+          ) {
+            const frame = conn.pendingPredictionUpdate;
+            conn.pendingPredictionUpdate = null;
+            trySendImmediate(conn, JSON.stringify(frame));
+          }
+        }
+
         if (!dispatcher.pendingWakeup) {
           break;
         }
@@ -304,10 +358,25 @@ export function createWsHub(deps: {
     }
   };
 
-  const notifyMatch = (matchId: string): void => {
+  const notifyMatch = (
+    matchId: string,
+    predictionUpdate?: PredictionSettlementNotification | null,
+  ): void => {
     if (stopped) return;
     const dispatcher = matchDispatchers.get(matchId);
     if (!dispatcher || dispatcher.connections.size === 0) return;
+
+    if (predictionUpdate) {
+      const frame = toPredictionsUpdatedFrame(predictionUpdate);
+      for (const conn of dispatcher.connections) {
+        if (conn.subscribePredictions && conn.state !== 'closed') {
+          conn.pendingPredictionUpdate = coalescePredictionUpdate(
+            conn.pendingPredictionUpdate,
+            frame,
+          );
+        }
+      }
+    }
 
     if (dispatcher.dispatching) {
       dispatcher.pendingWakeup = true;
@@ -385,9 +454,11 @@ export function createWsHub(deps: {
             id: nextConnId++,
             matchId: parsed.matchId,
             socket: ws,
+            subscribePredictions: parsed.subscribePredictions,
             cursor: initialCursor,
             state: needsReplay ? 'replaying' : 'live',
             replayPendingNotify: false,
+            pendingPredictionUpdate: null,
             isAlive: true,
           };
 
@@ -427,7 +498,7 @@ export function createWsHub(deps: {
 
   const unsubscribeSimulator = deps.simulatorService
     ? deps.simulatorService.onDeliveryCommitted((event) => {
-        notifyMatch(event.matchId);
+        notifyMatch(event.matchId, event.predictionUpdate);
       })
     : undefined;
 

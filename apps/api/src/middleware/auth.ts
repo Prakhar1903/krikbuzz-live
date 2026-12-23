@@ -44,6 +44,21 @@ export function createAuthenticateMiddleware(pool: Pool, jwtSecret: string) {
   };
 }
 
+export function createOptionalAuthenticateMiddleware(pool: Pool, jwtSecret: string) {
+  const strictAuthenticate = createAuthenticateMiddleware(pool, jwtSecret);
+  return async function optionalAuthenticate(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    if (req.headers.authorization === undefined) {
+      next();
+      return;
+    }
+    await strictAuthenticate(req, res, next);
+  };
+}
+
 export function requireRole(...allowedRoles: UserRole[]) {
   return function authorize(req: Request, _res: Response, next: NextFunction): void {
     if (!req.user) {

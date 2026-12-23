@@ -6,6 +6,7 @@ export interface ParsedWsUpgradeQuery {
   readonly matchId: string;
   /** null means omitted -> start at current live edge (latestSeq). */
   readonly since: number | null;
+  readonly subscribePredictions: boolean;
 }
 
 const VALID_MATCH_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -47,8 +48,30 @@ export function parseWsUpgradeRequest(req: IncomingMessage): ParsedWsUpgradeQuer
   const since =
     sinceValues.length === 0 ? null : parseSinceQueryParam(sinceValues[0]);
 
+  const updatesValues = url.searchParams.getAll('updates');
+  if (updatesValues.length > 1) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Duplicate query parameter "updates" is not allowed.',
+    );
+  }
+  let subscribePredictions = false;
+  if (updatesValues.length === 1) {
+    const rawUpdates = updatesValues[0]!;
+    if (rawUpdates !== 'predictions') {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Query parameter "updates" must be "predictions".',
+      );
+    }
+    subscribePredictions = true;
+  }
+
   return {
     matchId,
     since,
+    subscribePredictions,
   };
 }
