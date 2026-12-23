@@ -1,6 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react';
 
-export type MatchTab = 'live' | 'scorecard' | 'info';
+export type MatchTab = 'live' | 'scorecard' | 'predictions' | 'leaderboard' | 'info';
 
 export interface MatchNavigationProps {
   readonly activeTab: MatchTab;
@@ -10,6 +10,8 @@ export interface MatchNavigationProps {
 const TABS: ReadonlyArray<{ readonly id: MatchTab; readonly label: string }> = [
   { id: 'live', label: 'Live' },
   { id: 'scorecard', label: 'Scorecard' },
+  { id: 'predictions', label: 'Predictions' },
+  { id: 'leaderboard', label: 'Leaderboard' },
   { id: 'info', label: 'Match Info' },
 ];
 

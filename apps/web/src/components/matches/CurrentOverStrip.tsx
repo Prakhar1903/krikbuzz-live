@@ -29,6 +29,23 @@ export function CurrentOverStrip({
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const detailsId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const latestItemRef = useRef<HTMLDivElement | null>(null);
+
+  const latestSeqInOver = useMemo(
+    () => deliveries.reduce((maxSeq, ball) => Math.max(maxSeq, ball.seq), -1),
+    [deliveries],
+  );
+
+  useEffect(() => {
+    // Scroll only the over strip. Vertical page scrolling interrupts chat and commentary.
+    const latest = latestItemRef.current;
+    const strip = latest?.parentElement;
+    if (!latest || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    const item = latest.getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    if (item.right + 6 > bounds.right) strip.scrollLeft += item.right + 6 - bounds.right;
+    else if (item.left - 6 < bounds.left) strip.scrollLeft += item.left - 6 - bounds.left;
+  }, [latestSeqInOver, deliveries.length]);
 
   const selectedBall = useMemo(
     () => deliveries.find((b) => b.seq === selectedSeq) ?? null,
@@ -79,25 +96,38 @@ export function CurrentOverStrip({
         </div>
 
         <div
-          className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1"
+          className="-mx-1.5 flex max-w-[calc(100%+0.75rem)] items-center gap-2 overflow-x-auto px-1.5 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           role="list"
           aria-label="Current over deliveries"
         >
           {deliveries.map((ball) => {
             const marker = getDeliveryMarker(ball);
+            const isLatest = ball.seq === latestSeqInOver;
             const isSelected = selectedSeq === ball.seq;
             const isFresh = lastAnimatedSeq === ball.seq;
+            const isWidePill = marker.symbol.length > 2;
+            const ringClass = isLatest
+              ? 'kb-delivery-latest'
+              : isSelected
+                ? 'kb-delivery-selected'
+                : '';
+
             return (
-              <div key={`${ball.matchId}-${ball.seq}`} role="listitem" className="shrink-0">
+              <div
+                key={`${ball.matchId}-${ball.seq}`}
+                ref={isLatest ? latestItemRef : undefined}
+                role="listitem"
+                className="shrink-0"
+              >
                 <button
                   type="button"
-                  aria-label={marker.ariaLabel}
+                  aria-label={isLatest ? `${marker.ariaLabel} (latest delivery)` : marker.ariaLabel}
                   aria-expanded={isSelected}
                   aria-controls={isSelected ? detailsId : undefined}
                   onClick={() => setSelectedSeq((prev) => (prev === ball.seq ? null : ball.seq))}
-                  className={`inline-flex h-8 min-w-8 items-center justify-center rounded-full px-2 font-display text-[13px] tabular-nums transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c5f64a] ${TONE_CLASSES[marker.tone]} ${
-                    isSelected ? 'ring-2 ring-[#c5f64a] ring-offset-1 ring-offset-[#081632]' : ''
-                  } ${isFresh ? 'kb-marker-pop' : ''}`}
+                  className={`inline-flex h-8 items-center justify-center rounded-full font-display text-[13.5px] font-bold leading-none tabular-nums transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c5f64a] ${
+                    isWidePill ? 'min-w-8 px-2.5' : 'w-8'
+                  } ${TONE_CLASSES[marker.tone]} ${ringClass} ${isFresh ? 'kb-marker-pop' : ''}`}
                 >
                   {marker.symbol}
                 </button>
@@ -109,7 +139,7 @@ export function CurrentOverStrip({
             <div key={`slot-${idx}`} role="listitem" className="shrink-0">
               <span
                 aria-hidden="true"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-white/20 text-[11px] text-white/30"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-white/25 bg-white/[0.03] text-[11px] leading-none text-white/35"
               >
                 ○
               </span>

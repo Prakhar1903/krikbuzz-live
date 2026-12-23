@@ -23,6 +23,7 @@ export class ApiError extends Error {
   public readonly status: number | null;
   public readonly code: string;
   public readonly details: ApiErrorDetail[];
+  public readonly retryAfterSeconds: number | null;
 
   constructor(params: {
     kind: ApiErrorKind;
@@ -30,6 +31,7 @@ export class ApiError extends Error {
     code: string;
     message: string;
     details?: ApiErrorDetail[];
+    retryAfterSeconds?: number | null;
   }) {
     super(params.message);
     this.name = 'ApiError';
@@ -37,6 +39,7 @@ export class ApiError extends Error {
     this.status = params.status;
     this.code = params.code;
     this.details = params.details ?? [];
+    this.retryAfterSeconds = params.retryAfterSeconds ?? null;
   }
 }
 
@@ -193,6 +196,20 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   }
 
   if (!response.ok) {
+    const retryAfterHeader = response.headers.get('Retry-After');
+    let retryAfterSeconds: number | null = null;
+    if (retryAfterHeader) {
+      const trimmed = retryAfterHeader.trim();
+      if (/^\d+$/.test(trimmed)) {
+        retryAfterSeconds = Math.max(1, Number(trimmed));
+      } else {
+        const parsedDate = Date.parse(trimmed);
+        if (Number.isFinite(parsedDate)) {
+          retryAfterSeconds = Math.max(1, Math.ceil((parsedDate - Date.now()) / 1000));
+        }
+      }
+    }
+
     if (isApiErrorBody(parsed)) {
       const code = parsed.error.code;
       throw new ApiError({
@@ -201,6 +218,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
         code,
         message: parsed.error.message,
         details: parseDetails(parsed.error.details),
+        retryAfterSeconds,
       });
     }
 
@@ -208,6 +226,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       kind: classifyHttpError(response.status, 'HTTP_ERROR', authContext),
       status: response.status,
       code: 'HTTP_ERROR',
+      retryAfterSeconds,
       message:
         response.status === 429
           ? 'Too many attempts. Please wait a moment and try again.'

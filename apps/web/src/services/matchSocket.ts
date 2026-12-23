@@ -1,9 +1,15 @@
 import type { WsBallFrame, WsErrorFrame } from '../types/liveMatch';
+import type { PredictionUpdateReason, WsPredictionsUpdatedFrame } from '../types/predictions';
+
+export interface MatchWebSocketUrlOptions {
+  readonly subscribePredictions?: boolean;
+}
 
 export function buildMatchWebSocketUrl(
   matchId: string,
   since?: number,
   baseHref = window.location.href,
+  options?: MatchWebSocketUrlOptions,
 ): string {
   const baseUrl = new URL(baseHref);
   const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -13,6 +19,9 @@ export function buildMatchWebSocketUrl(
   const params = new URLSearchParams({ matchId });
   if (since !== undefined) {
     params.set('since', String(Math.max(0, Math.floor(since))));
+  }
+  if (options?.subscribePredictions) {
+    params.set('updates', 'predictions');
   }
   url.search = params.toString();
   return url.toString();
@@ -27,18 +36,52 @@ export function computeReconnectDelayMs(attempt: number, jitterRatio = Math.rand
   return Math.max(250, Math.round(expMs + jitter));
 }
 
-export type ParsedWsMessage = WsBallFrame | WsErrorFrame;
+const VALID_PREDICTION_REASONS: ReadonlySet<PredictionUpdateReason> = new Set([
+  'over_started',
+  'over_completed',
+  'innings_completed',
+  'match_completed',
+  'cycle_aborted',
+]);
+
+function isValidPredictionsUpdatedFrame(value: Record<string, unknown>): boolean {
+  return (
+    typeof value.matchId === 'string' &&
+    value.matchId.length > 0 &&
+    typeof value.asOfSeq === 'number' &&
+    Number.isSafeInteger(value.asOfSeq) &&
+    value.asOfSeq >= 0 &&
+    typeof value.cycleNumber === 'number' &&
+    Number.isSafeInteger(value.cycleNumber) &&
+    value.cycleNumber >= 1 &&
+    (value.innings === 1 || value.innings === 2) &&
+    typeof value.over === 'number' &&
+    Number.isSafeInteger(value.over) &&
+    value.over >= 0 &&
+    value.over <= 19 &&
+    typeof value.reason === 'string' &&
+    VALID_PREDICTION_REASONS.has(value.reason as PredictionUpdateReason) &&
+    typeof value.leaderboardChanged === 'boolean'
+  );
+}
+
+export type ParsedWsMessage = WsBallFrame | WsErrorFrame | WsPredictionsUpdatedFrame;
 
 export function parseWsMessage(raw: unknown): ParsedWsMessage | null {
   if (typeof raw !== 'string') return null;
   try {
-    const parsed = JSON.parse(raw) as { type?: unknown };
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (parsed && typeof parsed === 'object') {
       if (parsed.type === 'ball') {
-        return parsed as WsBallFrame;
+        return parsed as unknown as WsBallFrame;
       }
       if (parsed.type === 'error') {
-        return parsed as WsErrorFrame;
+        return parsed as unknown as WsErrorFrame;
+      }
+      if (parsed.type === 'predictions_updated') {
+        return isValidPredictionsUpdatedFrame(parsed)
+          ? (parsed as unknown as WsPredictionsUpdatedFrame)
+          : null;
       }
     }
     return null;

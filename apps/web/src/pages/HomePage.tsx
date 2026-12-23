@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_MATCH_ID } from '@krikbuzz/shared';
 import { Check, Share2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
@@ -6,6 +6,7 @@ import { Button } from '../components/common/Button';
 import { ErrorState } from '../components/common/ErrorState';
 import { Skeleton } from '../components/common/Skeleton';
 import { AppLayout } from '../components/layout/AppLayout';
+import { LeaderboardPreview } from '../components/leaderboard/LeaderboardPreview';
 import { CommentaryFeed } from '../components/matches/CommentaryFeed';
 import { ConnectionStatus } from '../components/matches/ConnectionStatus';
 import { FullScorecard } from '../components/matches/FullScorecard';
@@ -15,19 +16,99 @@ import { MatchDetails } from '../components/matches/MatchDetails';
 import { MatchNavigation, type MatchTab } from '../components/matches/MatchNavigation';
 import { MatchScoreboard } from '../components/matches/MatchScoreboard';
 import { StickyScoreboard } from '../components/matches/StickyScoreboard';
+import { PredictionCard } from '../components/predictions/PredictionCard';
+import { PredictionResult } from '../components/predictions/PredictionResult';
+import { useLeaderboard, type LeaderboardViewMode } from '../hooks/useLeaderboard';
 import { useLiveMatch } from '../hooks/useLiveMatch';
+import { usePredictions } from '../hooks/usePredictions';
+import type { WsPredictionsUpdatedFrame } from '../types/predictions';
 import { getTeamAbbreviation } from '../utils/format';
 import { computeRunRate, formatCompactChase } from '../utils/scoreFormat';
 
+const PredictionsPanel = lazy(() =>
+  import('../components/predictions/PredictionsPanel').then((m) => ({ default: m.PredictionsPanel })),
+);
+const LeaderboardPanel = lazy(() =>
+  import('../components/leaderboard/LeaderboardPanel').then((m) => ({ default: m.LeaderboardPanel })),
+);
+
 function parseTabParam(raw: string | null): MatchTab {
-  if (raw === 'scorecard' || raw === 'info') return raw;
+  if (raw === 'scorecard' || raw === 'predictions' || raw === 'leaderboard' || raw === 'info') {
+    return raw;
+  }
   return 'live';
 }
 
+function toLeaderboardViewMode(tab: MatchTab): LeaderboardViewMode {
+  if (tab === 'leaderboard') return 'full';
+  if (tab === 'live' || tab === 'predictions') return 'preview';
+  return 'inactive';
+}
+
 export function HomePage() {
-  const { state, announcement, recoveryNotice, retry } = useLiveMatch(DEMO_MATCH_ID);
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTabParam(searchParams.get('tab'));
+
+  const predBridgeRef = useRef<{
+    onUpdated: (event: WsPredictionsUpdatedFrame) => void;
+    onSynchronized: (isReconnect: boolean) => void;
+  }>({
+    onUpdated: () => {},
+    onSynchronized: () => {},
+  });
+
+  const { state, announcement, recoveryNotice, retry } = useLiveMatch(DEMO_MATCH_ID, {
+    subscribePredictions: true,
+    onPredictionsUpdated: (event) => predBridgeRef.current.onUpdated(event),
+    onSynchronized: (isReconnect) => predBridgeRef.current.onSynchronized(isReconnect),
+  });
+
+  const predictions = usePredictions({
+    matchId: DEMO_MATCH_ID,
+    cursorEpoch: state.cursorEpoch,
+    scorecard: state.scorecard,
+  });
+
+  const leaderboard = useLeaderboard({
+    matchId: DEMO_MATCH_ID,
+    cursorEpoch: state.cursorEpoch,
+    viewMode: toLeaderboardViewMode(activeTab),
+  });
+
+  const lastPredictionNotice = useRef(0);
+  useLayoutEffect(() => { lastPredictionNotice.current = 0; }, [state.cursorEpoch]);
+  const lastBall = state.feedDeliveries.at(-1);
+  const { handlePredictionsUpdated } = predictions;
+  const { handleLeaderboardInvalidated } = leaderboard;
+  useEffect(() => {
+    if (state.connectionStatus !== 'live' || !lastBall?.isLegal || lastBall.ball !== 6) return;
+    const timer = setTimeout(() => {
+      if (lastPredictionNotice.current < lastBall.seq) {
+        handlePredictionsUpdated(lastBall.seq);
+        handleLeaderboardInvalidated(lastBall.seq);
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [lastBall, state.connectionStatus, handleLeaderboardInvalidated, handlePredictionsUpdated]);
+
+  predBridgeRef.current = {
+    onUpdated: (event) => {
+      lastPredictionNotice.current = event.asOfSeq;
+      handlePredictionsUpdated(event.asOfSeq);
+      if (event.leaderboardChanged) {
+        leaderboard.handleLeaderboardInvalidated(event.asOfSeq);
+      }
+    },
+    onSynchronized: (isReconnect) => {
+      predictions.handleLiveSynchronized();
+      leaderboard.handleLiveSynchronized(isReconnect);
+    },
+  };
+
+  const { dismissResultReveal } = predictions;
+  useLayoutEffect(() => {
+    dismissResultReveal();
+  }, [activeTab, dismissResultReveal]);
 
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [showSticky, setShowSticky] = useState(false);
@@ -351,8 +432,38 @@ export function HomePage() {
               aria-labelledby={`tab-${activeTab}`}
             >
               {activeTab === 'live' && (
-                <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(290px,1fr)]">
-                  <div className="min-w-0 space-y-5">
+                <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(290px,1fr)] lg:grid-rows-[auto_1fr]">
+                  <div className="order-1 min-w-0 space-y-4 lg:order-none lg:col-start-2 lg:row-start-1">
+                    <PredictionCard
+                      variant="compact"
+                      predictionState={predictions.predictionState}
+                      loading={predictions.loading}
+                      syncing={predictions.syncing}
+                      stateError={predictions.stateError}
+                      connectionStatus={state.connectionStatus}
+                      scorecard={scorecard}
+                      liveOverlay={overlay}
+                      feedDeliveries={state.feedDeliveries}
+                      selectedBucket={predictions.selectedBucket}
+                      submitting={predictions.submitting}
+                      submitError={predictions.submitError}
+                      ambiguousSubmitError={predictions.ambiguousSubmitError}
+                      transitionNotice={predictions.transitionNotice}
+                      onSelectBucket={predictions.selectBucket}
+                      onLockIn={predictions.lockInPrediction}
+                      onRetryLoad={predictions.retryLoad}
+                      onDismissTransitionNotice={predictions.dismissTransitionNotice}
+                      onOpenPredictionsTab={() => handleSelectTab('predictions')}
+                    />
+                    {predictions.newlySettledResult && (
+                      <PredictionResult
+                        result={predictions.newlySettledResult}
+                        onDismiss={predictions.dismissResultReveal}
+                      />
+                    )}
+                  </div>
+
+                  <div className="order-2 min-w-0 space-y-5 lg:order-none lg:col-start-1 lg:row-span-2 lg:row-start-1">
                     <LiveBatters
                       innings={currentInnings}
                       freeHitPending={freeHitPending}
@@ -367,7 +478,18 @@ export function HomePage() {
                     />
                   </div>
 
-                  <div className="min-w-0 space-y-5 lg:sticky lg:top-[128px]">
+                  <div className="order-3 min-w-0 space-y-5 lg:order-none lg:col-start-2 lg:row-start-2">
+                    <LeaderboardPreview
+                      entries={leaderboard.entries}
+                      totalParticipants={leaderboard.totalParticipants}
+                      loading={leaderboard.loading}
+                      stale={leaderboard.stale}
+                      error={leaderboard.error}
+                      onRetry={leaderboard.retry}
+                      connectionStatus={state.connectionStatus}
+                      onViewStandings={() => handleSelectTab('leaderboard')}
+                      onGoToPredictions={() => handleSelectTab('predictions')}
+                    />
                     <InningsInsights
                       innings={currentInnings}
                       liveOverlay={overlay}
@@ -391,6 +513,47 @@ export function HomePage() {
                   teamB={scorecard.match.teamB}
                   playerNamesById={playerNamesById}
                 />
+              )}
+
+              {activeTab === 'predictions' && (
+                <Suspense fallback={<Skeleton className="h-72 w-full" />}>
+                  <PredictionsPanel
+                    predictionState={predictions.predictionState}
+                    personalStats={leaderboard.personalStats}
+                    loading={predictions.loading}
+                    syncing={predictions.syncing}
+                    stateError={predictions.stateError}
+                    connectionStatus={state.connectionStatus}
+                    scorecard={scorecard}
+                    liveOverlay={overlay}
+                    feedDeliveries={state.feedDeliveries}
+                    selectedBucket={predictions.selectedBucket}
+                    submitting={predictions.submitting}
+                    submitError={predictions.submitError}
+                    ambiguousSubmitError={predictions.ambiguousSubmitError}
+                    newlySettledResult={predictions.newlySettledResult}
+                    transitionNotice={predictions.transitionNotice}
+                    onSelectBucket={predictions.selectBucket}
+                    onLockIn={predictions.lockInPrediction}
+                    onRetryLoad={predictions.retryLoad}
+                    onDismissResultReveal={predictions.dismissResultReveal}
+                    onDismissTransitionNotice={predictions.dismissTransitionNotice}
+                  />
+                </Suspense>
+              )}
+
+              {activeTab === 'leaderboard' && (
+                <Suspense fallback={<Skeleton className="h-72 w-full" />}>
+                  <LeaderboardPanel
+                    leaderboard={leaderboard}
+                    connectionStatus={state.connectionStatus}
+                    hasPendingPrediction={Boolean(
+                      predictions.predictionState?.myPrediction ||
+                        predictions.predictionState?.activePrediction,
+                    )}
+                    onGoToPredictions={() => handleSelectTab('predictions')}
+                  />
+                </Suspense>
               )}
 
               {activeTab === 'info' && (

@@ -44,11 +44,42 @@
   --scrollbar-track: #e9edf4;
   --scrollbar-thumb: #98a2b3;
 
+  --chat-own-bg: #e9f1ff;
+  --chat-own-border: #c6dafd;
+  --chat-other-bg: #f5f7fb;
+  --chat-other-border: #e1e7f0;
+  --chat-pending-bg: #f0f5ff;
+  --chat-moment-six-bg: #f3e8ff;
+  --chat-moment-six-text: #6d28d9;
+  --chat-moment-four-bg: #e0f2fe;
+  --chat-moment-four-text: #0369a1;
+  --chat-moment-wicket-bg: #ffe4e6;
+  --chat-moment-wicket-text: #be123c;
+  --chat-moment-milestone-bg: #fef3c7;
+  --chat-moment-milestone-text: #92400e;
+  --chat-context-bg: #eff5ff;
+  --chat-suggestion-bg: #f1f5f9;
+  --chat-suggestion-hover: #e2e8f0;
+
   /* Team identity accents (for scoreboard on dark navy) */
   --team-india: #3b82f6;
   --team-india-secondary: #ff9933;
   --team-australia: #facc15;
   --team-australia-secondary: #16a34a;
+
+  /* Leaderboard medal tokens (light theme defaults: high-contrast text) */
+  --medal-gold: #f5c75b;
+  --medal-gold-text: #92610a;
+  --medal-gold-border: rgba(180, 120, 18, 0.38);
+  --medal-gold-soft: rgba(245, 199, 91, 0.16);
+  --medal-silver: #b7c9df;
+  --medal-silver-text: #475467;
+  --medal-silver-border: rgba(100, 116, 139, 0.36);
+  --medal-silver-soft: rgba(183, 201, 223, 0.22);
+  --medal-bronze: #d99468;
+  --medal-bronze-text: #8c4a1f;
+  --medal-bronze-border: rgba(166, 92, 46, 0.36);
+  --medal-bronze-soft: rgba(217, 148, 104, 0.18);
 
   /* Font families */
   --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
@@ -97,6 +128,33 @@
     --skeleton-highlight: #1f314f;
     --scrollbar-track: #0b1629;
     --scrollbar-thumb: #3b4f6e;
+    --medal-gold-text: #f5c75b;
+    --medal-gold-border: rgba(245, 199, 91, 0.45);
+    --medal-gold-soft: rgba(245, 199, 91, 0.12);
+    --medal-silver-text: #b7c9df;
+    --medal-silver-border: rgba(183, 201, 223, 0.38);
+    --medal-silver-soft: rgba(183, 201, 223, 0.1);
+    --medal-bronze-text: #d99468;
+    --medal-bronze-border: rgba(217, 148, 104, 0.4);
+    --medal-bronze-soft: rgba(217, 148, 104, 0.11);
+
+    /* Fan Chat surfaces (dark theme) */
+    --chat-own-bg: rgba(82, 139, 255, 0.16);
+    --chat-own-border: rgba(111, 160, 255, 0.34);
+    --chat-other-bg: #152238;
+    --chat-other-border: #25334a;
+    --chat-pending-bg: rgba(21, 34, 56, 0.72);
+    --chat-moment-six-bg: rgba(139, 92, 246, 0.18);
+    --chat-moment-six-text: #c4b5fd;
+    --chat-moment-four-bg: rgba(14, 165, 233, 0.18);
+    --chat-moment-four-text: #7dd3fc;
+    --chat-moment-wicket-bg: rgba(244, 63, 94, 0.18);
+    --chat-moment-wicket-text: #fda4af;
+    --chat-moment-milestone-bg: rgba(245, 158, 11, 0.16);
+    --chat-moment-milestone-text: #fcd34d;
+    --chat-context-bg: rgba(82, 139, 255, 0.12);
+    --chat-suggestion-bg: #152238;
+    --chat-suggestion-hover: #1e3150;
   }
 }
 
@@ -134,6 +192,33 @@
   --skeleton-highlight: #1f314f;
   --scrollbar-track: #0b1629;
   --scrollbar-thumb: #3b4f6e;
+  --medal-gold-text: #f5c75b;
+  --medal-gold-border: rgba(245, 199, 91, 0.45);
+  --medal-gold-soft: rgba(245, 199, 91, 0.12);
+  --medal-silver-text: #b7c9df;
+  --medal-silver-border: rgba(183, 201, 223, 0.38);
+  --medal-silver-soft: rgba(183, 201, 223, 0.1);
+  --medal-bronze-text: #d99468;
+  --medal-bronze-border: rgba(217, 148, 104, 0.4);
+  --medal-bronze-soft: rgba(217, 148, 104, 0.11);
+
+  /* Fan Chat surfaces (dark theme) */
+  --chat-own-bg: rgba(82, 139, 255, 0.16);
+  --chat-own-border: rgba(111, 160, 255, 0.34);
+  --chat-other-bg: #152238;
+  --chat-other-border: #25334a;
+  --chat-pending-bg: rgba(21, 34, 56, 0.72);
+  --chat-moment-six-bg: rgba(139, 92, 246, 0.18);
+  --chat-moment-six-text: #c4b5fd;
+  --chat-moment-four-bg: rgba(14, 165, 233, 0.18);
+  --chat-moment-four-text: #7dd3fc;
+  --chat-moment-wicket-bg: rgba(244, 63, 94, 0.18);
+  --chat-moment-wicket-text: #fda4af;
+  --chat-moment-milestone-bg: rgba(245, 158, 11, 0.16);
+  --chat-moment-milestone-text: #fcd34d;
+  --chat-context-bg: rgba(82, 139, 255, 0.12);
+  --chat-suggestion-bg: #152238;
+  --chat-suggestion-hover: #1e3150;
 }
 
 :root[data-theme='light'],

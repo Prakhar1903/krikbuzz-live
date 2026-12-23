@@ -7,12 +7,19 @@ import {
   parseWsMessage,
 } from '../services/matchSocket';
 import type { PublicBall } from '../types/liveMatch';
+import type { WsPredictionsUpdatedFrame } from '../types/predictions';
 import { formatFactualCommentary } from '../utils/deliveryFormat';
 import {
   initialLiveMatchState,
   liveMatchReducer,
   type LiveMatchState,
 } from '../utils/liveMatchReducer';
+
+export interface UseLiveMatchOptions {
+  readonly subscribePredictions?: boolean;
+  readonly onPredictionsUpdated?: (event: WsPredictionsUpdatedFrame) => void;
+  readonly onSynchronized?: (isReconnect: boolean) => void;
+}
 
 export interface UseLiveMatchResult {
   readonly state: LiveMatchState;
@@ -21,10 +28,19 @@ export interface UseLiveMatchResult {
   readonly retry: () => void;
 }
 
-export function useLiveMatch(matchId: string): UseLiveMatchResult {
+export function useLiveMatch(
+  matchId: string,
+  options: UseLiveMatchOptions = {},
+): UseLiveMatchResult {
+  const subscribePredictions = Boolean(options.subscribePredictions);
   const [state, dispatch] = useReducer(liveMatchReducer, initialLiveMatchState);
   const [announcement, setAnnouncement] = useState('');
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+
+  const onPredictionsUpdatedRef = useRef(options.onPredictionsUpdated);
+  onPredictionsUpdatedRef.current = options.onPredictionsUpdated;
+  const onSynchronizedRef = useRef(options.onSynchronized);
+  onSynchronizedRef.current = options.onSynchronized;
 
   // Separate component lifecycle (mountIdRef) from individual connection
   // attempts (attemptIdRef) so manual retries never disable network listeners.
@@ -179,7 +195,9 @@ export function useLiveMatch(matchId: string): UseLiveMatchResult {
         status: isReconnect ? 'synchronizing' : 'connecting',
       });
 
-      const url = buildMatchWebSocketUrl(matchId, sinceSeq);
+      const url = buildMatchWebSocketUrl(matchId, sinceSeq, undefined, {
+        subscribePredictions,
+      });
       const ws = new WebSocket(url);
       socketRef.current = ws;
 
@@ -196,6 +214,7 @@ export function useLiveMatch(matchId: string): UseLiveMatchResult {
         retryAttemptRef.current = 0;
         dispatch({ type: 'SET_CONNECTION_STATUS', status: 'live' });
         showRecoveryNotice(recoveredCount);
+        onSynchronizedRef.current?.(isReconnect);
         if (lastAppliedSeqRef.current > catchupTarget) {
           void runCoalescedScorecardRefresh(mountId, attemptId);
         }
@@ -252,6 +271,13 @@ export function useLiveMatch(matchId: string): UseLiveMatchResult {
                 scheduleReconnect(mountId, attemptId);
               }
             })();
+          }
+          return;
+        }
+
+        if (msg.type === 'predictions_updated') {
+          if (msg.matchId === matchId) {
+            onPredictionsUpdatedRef.current?.(msg);
           }
           return;
         }
