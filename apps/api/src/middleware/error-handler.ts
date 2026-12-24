@@ -27,6 +27,11 @@ export function createErrorHandler(logger: Logger) {
     _next: NextFunction,
   ): void {
     if (error instanceof AppError) {
+      if (error.headers) {
+        for (const [headerName, headerValue] of Object.entries(error.headers)) {
+          res.setHeader(headerName, headerValue);
+        }
+      }
       const body: ApiErrorBody = {
         error: {
           code: error.code,

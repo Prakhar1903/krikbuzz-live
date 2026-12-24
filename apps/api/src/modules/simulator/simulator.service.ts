@@ -1,6 +1,16 @@
 import type { Logger } from 'pino';
 import type { Pool, PoolClient } from 'pg';
 import { AppError } from '../../utils/errors.js';
+import { registerCommentaryJobInTx } from '../commentary/commentary.repository.js';
+import {
+  findInningsStartSeqInTx,
+  registerInningsSummaryJobInTx,
+} from '../innings-summary/innings-summary.repository.js';
+import {
+  buildWicketPushPayload,
+  enqueueWicketPushJobsInTx,
+} from '../push/index.js';
+import { TEAMS } from '../cricket/teams.js';
 import {
   applyDelivery,
   createInitialMatchState,
@@ -54,6 +64,8 @@ export interface SimulatorServiceDeps {
   readonly defaultSeed: number;
   readonly intervalMs: number;
   readonly recoveryPolicy: SnapshotRecoveryPolicy;
+  readonly commentaryEnabled?: boolean;
+  readonly pushNotificationsEnabled?: boolean;
 }
 
 export interface SimulatorService {
@@ -119,6 +131,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
     const client = await deps.pool.connect();
 
     let committedEvent: CommittedDeliveryEvent | null = null;
+    let abortedCycleNumber: number | null = null;
     let recoveryLog: {
       oldCycleId: string;
       newCycleId: string;
@@ -208,6 +221,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
             // abort_and_restart policy: abort affected active cycle under the
             // match lock, preserve historical balls and last_seq, and start fresh cycle.
             const oldCycleId = runtime.cycle_id;
+            abortedCycleNumber = runtime.cycle_number;
             await abortCycle(client, oldCycleId);
             const maxCycle = await findMaxCycleNumber(client, matchId);
             const restarted = await initializeNewMatch(client, matchId, maxCycle + 1);
@@ -292,7 +306,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
           deliveryOver: result.delivery.over,
           overStarted: state.currentInningsState.currentOverDeliveries.length === 0,
           events: result.events,
-          abortedCycleNumber: null,
+          abortedCycleNumber,
         });
 
       await upsertRuntimeState(client, {
@@ -303,6 +317,55 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         consecutiveIllegalDeliveries: nextConsecutiveIllegal,
         intervalMs,
       });
+
+      if (deps.commentaryEnabled) {
+        await registerCommentaryJobInTx(client, {
+          ballId: ballRow.id,
+          matchId,
+          cycleId,
+          cycleNumber,
+          ballSeq: seq,
+        });
+      }
+
+      if (deps.pushNotificationsEnabled && result.delivery.isWicket) {
+        const wicketPayload = buildWicketPushPayload({
+          matchId,
+          cycleNumber,
+          seq,
+          battingTeam: TEAMS[state.currentInningsState.battingTeamId].name,
+          batterName: getPlayer(result.delivery.batterId).name,
+          bowlerName: bowler.name,
+          wicketType: result.delivery.wicketType,
+          overLabel: result.delivery.label,
+          runs: result.delivery.scoreAfter.runs,
+          wickets: result.delivery.scoreAfter.wickets,
+        });
+        await enqueueWicketPushJobsInTx(client, {
+          matchId,
+          cycleNumber,
+          seq,
+          payload: wicketPayload,
+        });
+      }
+
+      if (result.inningsCompleted) {
+        const startSeq =
+          (await findInningsStartSeqInTx(client, {
+            matchId,
+            cycleId,
+            innings: result.inningsCompleted.inningsNumber,
+          })) ?? seq;
+        await registerInningsSummaryJobInTx(client, {
+          matchId,
+          cycleNumber,
+          innings: result.inningsCompleted.inningsNumber,
+          battingTeam: TEAMS[result.inningsCompleted.battingTeamId].name,
+          bowlingTeam: TEAMS[result.inningsCompleted.bowlingTeamId].name,
+          startSeq,
+          endSeq: seq,
+        });
+      }
 
       if (options.beforeCommitHook) {
         await options.beforeCommitHook();

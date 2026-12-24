@@ -9,22 +9,35 @@ import type { Pool } from 'pg';
 import type { AppConfig } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { checkDatabaseReadiness } from './db/pool.js';
-import { createAuthenticateMiddleware, createOptionalAuthenticateMiddleware } from './middleware/auth.js';
+import {
+  createAuthenticateMiddleware,
+  createOptionalAuthenticateMiddleware,
+} from './middleware/auth.js';
 import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { createAuthRateLimiter } from './middleware/rate-limit.js';
+import { createAiCoordinator, type AiCoordinator } from './modules/ai/index.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import {
+  createAskRateLimiter,
+  createAskRouter,
+  createConfiguredAskService,
+  type AskService,
+} from './modules/ask/index.js';
 import {
   createChatRouter,
   createConfiguredChatService,
   type ChatService,
 } from './modules/chat/index.js';
+import type { CommentaryWorker } from './modules/commentary/index.js';
 import {
   createLeaderboardRouter,
   createLeaderboardService,
   type LeaderboardService,
 } from './modules/leaderboard/index.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
+import { createInningsSummaryRouter } from './modules/innings-summary/index.js';
+import { createPushRouter } from './modules/push/index.js';
 import {
   createPredictionsRouter,
   createPredictionsService,
@@ -51,6 +64,9 @@ export interface CreateAppDependencies {
   predictionsService?: PredictionsService;
   leaderboardService?: LeaderboardService;
   chatService?: ChatService;
+  askService?: AskService;
+  commentaryWorker?: CommentaryWorker;
+  aiCoordinator?: AiCoordinator;
   replayBatchSize?: number;
   onReplayBatchSent?: (batchIndex: number) => void | Promise<void>;
 }
@@ -78,6 +94,9 @@ export function createApp({
   predictionsService,
   leaderboardService,
   chatService,
+  askService,
+  commentaryWorker,
+  aiCoordinator,
   replayBatchSize,
   onReplayBatchSent,
 }: CreateAppDependencies): Express {
@@ -92,6 +111,7 @@ export function createApp({
       defaultSeed: config.simulatorSeed,
       intervalMs: config.simulatorIntervalMs,
       recoveryPolicy: config.simulatorRecoveryPolicy,
+      commentaryEnabled: config.aiCommentaryEnabled,
     });
 
   const simScheduler =
@@ -110,6 +130,10 @@ export function createApp({
   app.use(
     pinoHttp({
       logger: appLogger,
+      // Keep headers, query values and request bodies out of access logs.
+      serializers: {
+        req: (req) => ({ id: req.id, method: req.method, url: req.url?.split('?')[0] }),
+      },
       redact: {
         paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
         censor: '[REDACTED]',
@@ -177,13 +201,27 @@ export function createApp({
   );
   const predService = predictionsService ?? createPredictionsService(pool);
   const lbService = leaderboardService ?? createLeaderboardService(pool);
+  const sharedAiCoordinator = aiCoordinator ?? createAiCoordinator();
   const resolvedChatService =
     chatService ??
     createConfiguredChatService({
       config,
       pool,
       logger: appLogger,
+      aiCoordinator: sharedAiCoordinator,
     });
+  const resolvedAskService =
+    askService ??
+    createConfiguredAskService({
+      config,
+      pool,
+      logger: appLogger,
+      aiCoordinator: sharedAiCoordinator,
+    });
+  const askRateLimiter = createAskRateLimiter({
+    guestMax: config.askRateLimitGuest,
+    userMax: config.askRateLimitUser,
+  });
 
   app.use(
     '/api/auth',
@@ -225,6 +263,29 @@ export function createApp({
   );
 
   app.use(
+    '/api/matches/:id/ask',
+    createAskRouter({
+      askService: resolvedAskService,
+      optionalAuthenticate,
+      rateLimiter: askRateLimiter,
+    }),
+  );
+
+  app.use('/api', createInningsSummaryRouter(pool));
+
+  app.use(
+    '/api/matches/:id/push-subscriptions',
+    createPushRouter({
+      pool,
+      authenticate,
+      optionalAuthenticate,
+      serverEnabled: config.pushNotificationsEnabled && Boolean(config.pushVapidPublicKey),
+      vapidPublicKey: config.pushVapidPublicKey,
+      maxSubscriptionsPerUser: config.pushMaxSubscriptionsPerUser,
+    }),
+  );
+
+  app.use(
     '/api/matches',
     createMatchesRouter({
       pool,
@@ -243,6 +304,7 @@ export function createApp({
       nodeEnv: config.nodeEnv,
       readinessTimeoutMs: config.readinessTimeoutMs,
       simulatorScheduler: simScheduler,
+      commentaryWorker,
     }),
   );
 
@@ -263,7 +325,9 @@ export function createApp({
         index: false,
         fallthrough: true,
         setHeaders: (res, filePath) => {
-          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('index.html') || filePath.endsWith('.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else {
             res.setHeader('Cache-Control', 'public, max-age=3600');

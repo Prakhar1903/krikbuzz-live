@@ -7,6 +7,13 @@ import type { ApiErrorBody } from '@krikbuzz/shared';
 import { AppError } from '../../utils/errors.js';
 import { getChatHighWaterSeq, readChatMessagesInRange } from '../chat/chat.repository.js';
 import type { ChatService } from '../chat/chat.service.js';
+import {
+  getCommentaryHighWaterSeq,
+  readCommentaryUpdatesInRange,
+} from '../commentary/commentary.repository.js';
+import type { CommentaryWorker } from '../commentary/commentary.worker.js';
+import type { InningsSummaryUpdateEvent } from '../innings-summary/innings-summary.types.js';
+import type { InningsSummaryWorker } from '../innings-summary/innings-summary.worker.js';
 import { fetchBallBatch, getMatchHighWaterSeq } from '../matches/matches.queries.js';
 import type { PredictionSettlementNotification } from '../predictions/predictions.settlement.js';
 import type { SimulatorService } from '../simulator/simulator.service.js';
@@ -14,16 +21,20 @@ import type {
   WsBallFrame,
   WsChatMessageFrame,
   WsChatResetFrame,
+  WsCommentaryResetFrame,
+  WsCommentaryUpdatedFrame,
   WsErrorFrame,
   WsHub,
   WsHubOptions,
   WsHubStats,
+  WsInningsSummaryUpdatedFrame,
   WsPredictionsUpdatedFrame,
 } from './ws.types.js';
 import { parseWsUpgradeRequest } from './ws.validation.js';
 
 const DEFAULT_REPLAY_BATCH_SIZE = 500;
 const DEFAULT_CHAT_REPLAY_BATCH_SIZE = 50;
+const DEFAULT_COMMENTARY_REPLAY_BATCH_SIZE = 50;
 const DEFAULT_MAX_BUFFERED_BYTES = 1_048_576; // 1 MiB per socket
 const DEFAULT_BACKPRESSURE_TIMEOUT_MS = 2_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
@@ -37,16 +48,25 @@ interface ChatConnectionState {
   replayPendingNotify: boolean;
 }
 
+interface CommentaryConnectionState {
+  cursor: number;
+  phase: 'replaying' | 'live';
+  replayPendingNotify: boolean;
+}
+
 interface WsConnection {
   readonly id: number;
   readonly matchId: string;
   readonly socket: WebSocket;
   readonly subscribePredictions: boolean;
+  readonly subscribeSummaries: boolean;
   cursor: number;
   state: 'replaying' | 'live' | 'closed';
   replayPendingNotify: boolean;
   pendingPredictionUpdate: WsPredictionsUpdatedFrame | null;
+  pendingSummaryUpdates: WsInningsSummaryUpdatedFrame[];
   chat: ChatConnectionState | null;
+  commentary: CommentaryConnectionState | null;
   isAlive: boolean;
 }
 
@@ -82,6 +102,8 @@ interface MatchDispatcherState {
   pendingWakeup: boolean;
   chatDispatching: boolean;
   chatPendingWakeup: boolean;
+  commentaryDispatching: boolean;
+  commentaryPendingWakeup: boolean;
 }
 
 function writeHttpRejection(
@@ -118,10 +140,15 @@ export function createWsHub(deps: {
   readonly server?: HttpServer;
   readonly simulatorService?: SimulatorService;
   readonly chatService?: ChatService;
+  readonly commentaryWorker?: CommentaryWorker;
+  readonly inningsSummaryWorker?: InningsSummaryWorker;
   readonly options?: WsHubOptions;
 }): WsHub {
   const replayBatchSize = deps.options?.replayBatchSize ?? DEFAULT_REPLAY_BATCH_SIZE;
-  const chatReplayBatchSize = deps.options?.chatReplayBatchSize ?? DEFAULT_CHAT_REPLAY_BATCH_SIZE;
+  const chatReplayBatchSize =
+    deps.options?.chatReplayBatchSize ?? DEFAULT_CHAT_REPLAY_BATCH_SIZE;
+  const commentaryReplayBatchSize =
+    deps.options?.commentaryReplayBatchSize ?? DEFAULT_COMMENTARY_REPLAY_BATCH_SIZE;
   const maxBufferedBytes = deps.options?.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
   const backpressureTimeoutMs =
     deps.options?.backpressureTimeoutMs ?? DEFAULT_BACKPRESSURE_TIMEOUT_MS;
@@ -146,6 +173,8 @@ export function createWsHub(deps: {
         pendingWakeup: false,
         chatDispatching: false,
         chatPendingWakeup: false,
+        commentaryDispatching: false,
+        commentaryPendingWakeup: false,
       };
       matchDispatchers.set(matchId, entry);
     }
@@ -159,13 +188,18 @@ export function createWsHub(deps: {
       conn.chat.phase = 'live';
       conn.chat.replayPendingNotify = false;
     }
+    if (conn.commentary) {
+      conn.commentary.phase = 'live';
+      conn.commentary.replayPendingNotify = false;
+    }
     const dispatcher = matchDispatchers.get(conn.matchId);
     if (dispatcher) {
       dispatcher.connections.delete(conn);
       if (
         dispatcher.connections.size === 0 &&
         !dispatcher.dispatching &&
-        !dispatcher.chatDispatching
+        !dispatcher.chatDispatching &&
+        !dispatcher.commentaryDispatching
       ) {
         matchDispatchers.delete(conn.matchId);
       }
@@ -183,30 +217,42 @@ export function createWsHub(deps: {
     }
   };
 
+  const failSend = (conn: WsConnection): void => {
+    if (conn.state === 'closed') return;
+    deps.logger.warn({ connId: conn.id, matchId: conn.matchId }, 'WebSocket send failed');
+    cleanupConnection(conn);
+    conn.socket.terminate();
+  };
+
   const trySendImmediate = (conn: WsConnection, payload: string): boolean => {
     if (stopped || conn.state === 'closed' || conn.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
-    if (readBufferedAmount(conn.socket) > maxBufferedBytes) {
+    const currentBuffered = readBufferedAmount(conn.socket);
+    const payloadBytes = Buffer.byteLength(payload, 'utf8');
+    if (
+      currentBuffered > maxBufferedBytes ||
+      (currentBuffered > 0 && currentBuffered + payloadBytes > maxBufferedBytes)
+    ) {
       closeSlowClient(conn);
       return false;
     }
     try {
-      conn.socket.send(payload);
+      conn.socket.send(payload, (error) => {
+        if (error) failSend(conn);
+      });
       return true;
-    } catch (error) {
-      deps.logger.warn({ err: error, connId: conn.id, matchId: conn.matchId }, 'WebSocket send failed');
-      cleanupConnection(conn);
+    } catch {
+      failSend(conn);
       return false;
     }
   };
 
-  // Reserve buffer capacity for live cricket frames during chat replay.
+  // Leave room for live balls during historical chat replay. Permit a single
+  // frame on a drained socket even when a test buffer is smaller than the frame.
   const chatReplayBudget = Math.floor(maxBufferedBytes * 0.75);
   const waitForBufferSpace = async (
-    conn: WsConnection,
-    payloadBytes = 0,
-    budget = maxBufferedBytes,
+    conn: WsConnection, payloadBytes: number, budget = maxBufferedBytes,
   ): Promise<boolean> => {
     const deadline = Date.now() + backpressureTimeoutMs;
     while (
@@ -222,6 +268,41 @@ export function createWsHub(deps: {
       await sleep(25);
     }
     return !stopped && conn.state !== 'closed' && conn.socket.readyState === WebSocket.OPEN;
+  };
+
+  const flushPendingPredictionUpdate = (conn: WsConnection): void => {
+    if (
+      !conn.subscribePredictions ||
+      conn.state !== 'live' ||
+      conn.pendingPredictionUpdate === null
+    ) {
+      return;
+    }
+    if (conn.cursor < conn.pendingPredictionUpdate.asOfSeq) {
+      return;
+    }
+    const frame = conn.pendingPredictionUpdate;
+    conn.pendingPredictionUpdate = null;
+    trySendImmediate(conn, JSON.stringify(frame));
+  };
+
+  const flushPendingSummaryUpdates = (conn: WsConnection): void => {
+    if (
+      !conn.subscribeSummaries ||
+      conn.state !== 'live' ||
+      conn.pendingSummaryUpdates.length === 0
+    ) {
+      return;
+    }
+    const remaining: WsInningsSummaryUpdatedFrame[] = [];
+    for (const frame of conn.pendingSummaryUpdates) {
+      if (conn.cursor >= frame.endSeq) {
+        trySendImmediate(conn, JSON.stringify(frame));
+      } else {
+        remaining.push(frame);
+      }
+    }
+    conn.pendingSummaryUpdates = remaining;
   };
 
   const pumpReplay = async (conn: WsConnection, initialHighWater: number): Promise<void> => {
@@ -248,15 +329,13 @@ export function createWsHub(deps: {
               if (stopped || conn.state !== 'replaying') return;
               if (ball.seq <= conn.cursor) continue;
 
-              if (readBufferedAmount(conn.socket) > maxBufferedBytes) {
-                const drained = await waitForBufferSpace(conn);
-                if (!drained) return;
-              }
-
               const frame: WsBallFrame = { type: 'ball', ...ball };
-              if (!trySendImmediate(conn, JSON.stringify(frame))) {
-                return;
+              const payload = JSON.stringify(frame);
+              const bytes = Buffer.byteLength(payload);
+              if (readBufferedAmount(conn.socket) + bytes > maxBufferedBytes) {
+                if (!(await waitForBufferSpace(conn, bytes))) return;
               }
+              if (!trySendImmediate(conn, payload)) return;
               conn.cursor = ball.seq;
             }
 
@@ -273,6 +352,7 @@ export function createWsHub(deps: {
 
         // Catch-up pass reached targetHighWater. Check for any deliveries committed
         // during the replay before atomically flipping this socket to 'live'.
+        if (stopped || conn.state !== 'replaying') return;
         conn.replayPendingNotify = false;
         const latestNow = await getMatchHighWaterSeq(deps.pool, conn.matchId);
         if (stopped || conn.state !== 'replaying') return;
@@ -287,10 +367,10 @@ export function createWsHub(deps: {
         }
 
         conn.state = 'live';
-        if (conn.subscribePredictions && conn.pendingPredictionUpdate && conn.cursor >= conn.pendingPredictionUpdate.asOfSeq) {
-          const frame = conn.pendingPredictionUpdate;
-          conn.pendingPredictionUpdate = null;
-          trySendImmediate(conn, JSON.stringify(frame));
+        flushPendingPredictionUpdate(conn);
+        flushPendingSummaryUpdates(conn);
+        if (conn.commentary?.phase === 'live') {
+          notifyCommentaryMatch(conn.matchId);
         }
         return;
       }
@@ -352,6 +432,11 @@ export function createWsHub(deps: {
                 if (conn.state !== 'live' || ball.seq <= conn.cursor) continue;
                 if (trySendImmediate(conn, payload)) {
                   conn.cursor = ball.seq;
+                  flushPendingPredictionUpdate(conn);
+        flushPendingSummaryUpdates(conn);
+                  if (conn.commentary?.phase === 'live') {
+                    notifyCommentaryMatch(matchId);
+                  }
                 }
               }
               cursor = ball.seq;
@@ -361,17 +446,10 @@ export function createWsHub(deps: {
           }
         }
 
-        for (const conn of liveConns) {
-          if (
-            conn.subscribePredictions &&
-            conn.state === 'live' &&
-            conn.pendingPredictionUpdate &&
-            conn.cursor >= conn.pendingPredictionUpdate.asOfSeq
-          ) {
-            const frame = conn.pendingPredictionUpdate;
-            conn.pendingPredictionUpdate = null;
-            trySendImmediate(conn, JSON.stringify(frame));
-          }
+        // Flush any pending prediction updates for live sockets already at/past asOfSeq.
+        for (const conn of dispatcher.connections) {
+          flushPendingPredictionUpdate(conn);
+        flushPendingSummaryUpdates(conn);
         }
 
         if (!dispatcher.pendingWakeup) {
@@ -382,7 +460,11 @@ export function createWsHub(deps: {
       deps.logger.error({ err: error, matchId }, 'WebSocket match dispatch failed');
     } finally {
       dispatcher.dispatching = false;
-      if (dispatcher.connections.size === 0 && !dispatcher.chatDispatching) {
+      if (
+        dispatcher.connections.size === 0 &&
+        !dispatcher.chatDispatching &&
+        !dispatcher.commentaryDispatching
+      ) {
         matchDispatchers.delete(matchId);
       } else if (dispatcher.connections.size > 0 && dispatcher.pendingWakeup && !stopped) {
         void runMatchDispatch(matchId);
@@ -574,13 +656,259 @@ export function createWsHub(deps: {
       dispatcher.chatDispatching = false;
       if (
         dispatcher.connections.size === 0 &&
-        !dispatcher.dispatching
+        !dispatcher.dispatching &&
+        !dispatcher.commentaryDispatching
       ) {
         matchDispatchers.delete(matchId);
       } else if (dispatcher.chatPendingWakeup && !stopped) {
         void runChatDispatch(matchId);
       }
     }
+  };
+
+  const pumpCommentaryReplay = async (
+    conn: WsConnection,
+    initialCommentaryHighWater: number,
+  ): Promise<void> => {
+    const commentaryState = conn.commentary;
+    if (!commentaryState) return;
+
+    let targetHighWater = initialCommentaryHighWater;
+    const isConnOpen = () => !stopped && conn.state !== 'closed';
+
+    try {
+      let batchIndex = 0;
+      while (isConnOpen() && commentaryState.phase === 'replaying') {
+        if (commentaryState.cursor < targetHighWater) {
+          const batch = await readCommentaryUpdatesInRange(
+            deps.pool,
+            conn.matchId,
+            commentaryState.cursor,
+            targetHighWater,
+            commentaryReplayBatchSize,
+          );
+
+          if (!isConnOpen() || commentaryState.phase !== 'replaying') return;
+
+          for (const update of batch) {
+            if (!isConnOpen() || commentaryState.phase !== 'replaying') return;
+            if (update.commentarySeq <= commentaryState.cursor) continue;
+            // Ball and publication cursors advance independently. Do not hold
+            // a connection to PostgreSQL or stall ball replay while waiting.
+            if (update.ballSeq > conn.cursor) {
+              notifyMatch(conn.matchId);
+              while (isConnOpen() && update.ballSeq > conn.cursor) await sleep(10);
+              if (!isConnOpen()) return;
+            }
+
+            const frame: WsCommentaryUpdatedFrame = {
+              type: 'commentary_updated',
+              matchId: update.matchId,
+              cycleNumber: update.cycleNumber,
+              commentarySeq: update.commentarySeq,
+              ballSeq: update.ballSeq,
+              commentary: update.commentary,
+              commentaryStatus: update.commentaryStatus,
+              source: update.source,
+            };
+            const payload = JSON.stringify(frame);
+            const payloadBytes = Buffer.byteLength(payload, 'utf8');
+
+            if (readBufferedAmount(conn.socket) + payloadBytes > chatReplayBudget) {
+              const drained = await waitForBufferSpace(conn, payloadBytes, chatReplayBudget);
+              if (!drained) return;
+            }
+
+            if (!trySendImmediate(conn, payload)) {
+              return;
+            }
+            commentaryState.cursor = update.commentarySeq;
+          }
+
+          if (batch.length < commentaryReplayBatchSize) {
+            commentaryState.cursor = Math.max(commentaryState.cursor, targetHighWater);
+          }
+
+          batchIndex += 1;
+          if (deps.options?.onCommentaryReplayBatchSent) {
+            await deps.options.onCommentaryReplayBatchSent(conn.matchId, batchIndex);
+          }
+
+          if (
+            commentaryState.cursor < targetHighWater &&
+            batch.length === commentaryReplayBatchSize
+          ) {
+            await sleep(0);
+            continue;
+          }
+        }
+
+        if (!isConnOpen()) return;
+        commentaryState.replayPendingNotify = false;
+        const latestNow = await getCommentaryHighWaterSeq(deps.pool, conn.matchId);
+        if (!isConnOpen() || commentaryState.phase !== 'replaying') return;
+
+        if (latestNow > commentaryState.cursor) {
+          targetHighWater = latestNow;
+          continue;
+        }
+
+        if (commentaryState.replayPendingNotify) {
+          continue;
+        }
+
+        commentaryState.phase = 'live';
+        notifyCommentaryMatch(conn.matchId);
+        return;
+      }
+    } catch (error) {
+      deps.logger.error(
+        {
+          err: error,
+          connId: conn.id,
+          matchId: conn.matchId,
+          commentaryCursor: commentaryState.cursor,
+        },
+        'WebSocket commentary replay failed',
+      );
+      cleanupConnection(conn);
+      if (conn.socket.readyState === WebSocket.OPEN) {
+        conn.socket.close(1011, 'Commentary replay error');
+      }
+    }
+  };
+
+  const runCommentaryDispatch = async (matchId: string): Promise<void> => {
+    const dispatcher = matchDispatchers.get(matchId);
+    if (!dispatcher || dispatcher.commentaryDispatching || stopped) return;
+
+    let hasAnyCommentarySubscriber = false;
+    for (const conn of dispatcher.connections) {
+      if (conn.commentary !== null) {
+        hasAnyCommentarySubscriber = true;
+        break;
+      }
+    }
+    if (!hasAnyCommentarySubscriber) return;
+
+    dispatcher.commentaryDispatching = true;
+    try {
+      while (!stopped && dispatcher.connections.size > 0) {
+        dispatcher.commentaryPendingWakeup = false;
+
+        const highWaterCommentarySeq = await getCommentaryHighWaterSeq(deps.pool, matchId);
+        if (stopped) break;
+
+        let minLiveCommentaryCursor = Number.POSITIVE_INFINITY;
+        const liveCommentaryConns: WsConnection[] = [];
+
+        for (const conn of dispatcher.connections) {
+          if (!conn.commentary || conn.state === 'closed') continue;
+          if (conn.commentary.phase === 'replaying') {
+            conn.commentary.replayPendingNotify = true;
+          } else if (
+            conn.commentary.phase === 'live' &&
+            conn.commentary.cursor < highWaterCommentarySeq
+          ) {
+            liveCommentaryConns.push(conn);
+            if (conn.commentary.cursor < minLiveCommentaryCursor) {
+              minLiveCommentaryCursor = conn.commentary.cursor;
+            }
+          }
+        }
+
+        if (liveCommentaryConns.length > 0 && Number.isFinite(minLiveCommentaryCursor)) {
+          let cursor = minLiveCommentaryCursor;
+          while (!stopped && cursor < highWaterCommentarySeq) {
+            if (!liveCommentaryConns.some((conn) => conn.state !== 'closed')) break;
+            const batch = await readCommentaryUpdatesInRange(
+              deps.pool,
+              matchId,
+              cursor,
+              highWaterCommentarySeq,
+              commentaryReplayBatchSize,
+            );
+
+            if (stopped || batch.length === 0) break;
+
+            for (const update of batch) {
+              const frame: WsCommentaryUpdatedFrame = {
+                type: 'commentary_updated',
+                matchId: update.matchId,
+                cycleNumber: update.cycleNumber,
+                commentarySeq: update.commentarySeq,
+                ballSeq: update.ballSeq,
+                commentary: update.commentary,
+                commentaryStatus: update.commentaryStatus,
+                source: update.source,
+              };
+              const payload = JSON.stringify(frame);
+
+              for (const conn of liveCommentaryConns) {
+                if (
+                  conn.state === 'closed' ||
+                  !conn.commentary ||
+                  conn.commentary.phase !== 'live'
+                ) {
+                  continue;
+                }
+                if (update.commentarySeq <= conn.commentary.cursor) continue;
+                // Enforce delivery-before-commentary ordering on live sockets.
+                // A blocked publication also blocks later publications for
+                // this fan, even if those refer to earlier balls.
+                if (update.commentarySeq !== conn.commentary.cursor + 1 || update.ballSeq > conn.cursor) continue;
+                if (trySendImmediate(conn, payload)) {
+                  conn.commentary.cursor = update.commentarySeq;
+                }
+              }
+              cursor = update.commentarySeq;
+            }
+
+            if (batch.length < commentaryReplayBatchSize) {
+              break;
+            }
+          }
+        }
+
+        if (!dispatcher.commentaryPendingWakeup) {
+          break;
+        }
+      }
+    } catch (error) {
+      deps.logger.error({ err: error, matchId }, 'WebSocket commentary dispatch failed');
+    } finally {
+      dispatcher.commentaryDispatching = false;
+      if (
+        dispatcher.connections.size === 0 &&
+        !dispatcher.dispatching &&
+        !dispatcher.chatDispatching
+      ) {
+        matchDispatchers.delete(matchId);
+      } else if (dispatcher.commentaryPendingWakeup && !stopped) {
+        void runCommentaryDispatch(matchId);
+      }
+    }
+  };
+
+  const notifyCommentaryMatch = (matchId: string): void => {
+    if (stopped) return;
+    const dispatcher = matchDispatchers.get(matchId);
+    if (!dispatcher || dispatcher.connections.size === 0) return;
+
+    let hasCommentary = false;
+    for (const conn of dispatcher.connections) {
+      if (conn.commentary !== null && conn.state !== 'closed') {
+        hasCommentary = true;
+        break;
+      }
+    }
+    if (!hasCommentary) return;
+
+    if (dispatcher.commentaryDispatching) {
+      dispatcher.commentaryPendingWakeup = true;
+      return;
+    }
+    void runCommentaryDispatch(matchId);
   };
 
   const notifyChatMatch = (matchId: string): void => {
@@ -672,6 +1000,11 @@ export function createWsHub(deps: {
         const chatHighWaterSeq = parsed.subscribeChat
           ? await getChatHighWaterSeq(deps.pool, parsed.matchId)
           : null;
+
+        const commentaryHighWaterSeq = parsed.subscribeCommentary
+          ? await getCommentaryHighWaterSeq(deps.pool, parsed.matchId)
+          : null;
+
         if (stopped || socket.destroyed) {
           socket.destroy();
           return;
@@ -735,16 +1068,55 @@ export function createWsHub(deps: {
             }
           }
 
+          let commentaryState: CommentaryConnectionState | null = null;
+          let sendCommentaryResetFrame: WsCommentaryResetFrame | null = null;
+          let commentaryNeedsReplay = false;
+          const resolvedCommentaryHighWater = commentaryHighWaterSeq ?? 0;
+
+          if (parsed.subscribeCommentary) {
+            if (
+              parsed.commentarySince !== null &&
+              parsed.commentarySince > resolvedCommentaryHighWater
+            ) {
+              sendCommentaryResetFrame = {
+                type: 'commentary_reset',
+                matchId: parsed.matchId,
+                reason: 'CURSOR_AHEAD',
+                latestCommentarySeq: resolvedCommentaryHighWater,
+              };
+              commentaryState = {
+                cursor: resolvedCommentaryHighWater,
+                phase: 'live',
+                replayPendingNotify: false,
+              };
+            } else {
+              const initialCommentaryCursor =
+                parsed.commentarySince === null
+                  ? resolvedCommentaryHighWater
+                  : parsed.commentarySince;
+              commentaryNeedsReplay =
+                initialCommentaryCursor < resolvedCommentaryHighWater;
+              commentaryState = {
+                cursor: initialCommentaryCursor,
+                phase: commentaryNeedsReplay ? 'replaying' : 'live',
+                replayPendingNotify: false,
+              };
+            }
+          }
+
           const conn: WsConnection = {
             id: nextConnId++,
             matchId: parsed.matchId,
             socket: ws,
             subscribePredictions: parsed.subscribePredictions,
+            subscribeSummaries: parsed.subscribeSummaries,
             cursor: initialCursor,
             state: needsReplay ? 'replaying' : 'live',
             replayPendingNotify: false,
             pendingPredictionUpdate: null,
+            pendingSummaryUpdates: [],
             chat: chatState,
+            commentary: commentaryState,
             isAlive: true,
           };
 
@@ -772,6 +1144,10 @@ export function createWsHub(deps: {
             trySendImmediate(conn, JSON.stringify(sendChatResetFrame));
           }
 
+          if (sendCommentaryResetFrame) {
+            trySendImmediate(conn, JSON.stringify(sendCommentaryResetFrame));
+          }
+
           if (needsReplay) {
             void pumpReplay(conn, highWaterSeq);
           } else {
@@ -787,6 +1163,13 @@ export function createWsHub(deps: {
             }
           }
 
+          if (conn.commentary) {
+            if (commentaryNeedsReplay) {
+              void pumpCommentaryReplay(conn, resolvedCommentaryHighWater);
+            } else {
+              notifyCommentaryMatch(conn.matchId);
+            }
+          }
         });
       } catch (error) {
         deps.logger.error({ err: error, matchId: parsed.matchId }, 'WebSocket upgrade failed');
@@ -804,6 +1187,46 @@ export function createWsHub(deps: {
   const unsubscribeChat = deps.chatService
     ? deps.chatService.onMessageCommitted((event) => {
         notifyChatMatch(event.matchId);
+      })
+    : undefined;
+
+  const unsubscribeCommentary = deps.commentaryWorker
+    ? deps.commentaryWorker.onCommentaryUpdated((event) => {
+        notifyCommentaryMatch(event.matchId);
+      })
+    : undefined;
+
+  const notifySummaryUpdate = (event: InningsSummaryUpdateEvent): void => {
+    if (stopped) return;
+    const dispatcher = matchDispatchers.get(event.matchId);
+    if (!dispatcher || dispatcher.connections.size === 0) return;
+    const frame: WsInningsSummaryUpdatedFrame = {
+      type: 'innings_summary_updated',
+      matchId: event.matchId,
+      cycleNumber: event.cycleNumber,
+      innings: event.innings,
+      endSeq: event.endSeq,
+      status: event.status,
+      source: event.source,
+      revision: event.revision,
+    };
+    for (const conn of dispatcher.connections) {
+      if (!conn.subscribeSummaries || conn.state === 'closed') continue;
+      const idx = conn.pendingSummaryUpdates.findIndex(
+        (f) => f.cycleNumber === frame.cycleNumber && f.innings === frame.innings,
+      );
+      if (idx >= 0) {
+        conn.pendingSummaryUpdates[idx] = frame;
+      } else {
+        conn.pendingSummaryUpdates.push(frame);
+      }
+      flushPendingSummaryUpdates(conn);
+    }
+  };
+
+  const unsubscribeSummary = deps.inningsSummaryWorker
+    ? deps.inningsSummaryWorker.onSummaryUpdated((event) => {
+        notifySummaryUpdate(event);
       })
     : undefined;
 
@@ -830,6 +1253,7 @@ export function createWsHub(deps: {
       if (dispatcher.connections.size > 0) {
         notifyMatch(matchId);
         notifyChatMatch(matchId);
+        notifyCommentaryMatch(matchId);
       }
     }
   }, reconcileIntervalMs);
@@ -847,6 +1271,8 @@ export function createWsHub(deps: {
     clearInterval(reconcileTimer);
     unsubscribeSimulator?.();
     unsubscribeChat?.();
+    unsubscribeCommentary?.();
+    unsubscribeSummary?.();
 
     if (deps.server) {
       deps.server.off('upgrade', handleUpgrade);
@@ -889,6 +1315,8 @@ export function createWsHub(deps: {
     handleUpgrade,
     notifyMatch,
     notifyChatMatch,
+    notifyCommentaryMatch,
+    notifySummaryUpdate,
     stop,
     getStats,
   };

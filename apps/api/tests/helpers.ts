@@ -37,6 +37,16 @@ export function getTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string
   return url;
 }
 
+export function getLocalTestDatabaseUrl(): string {
+  const url = new URL(getTestDatabaseUrl());
+  const overrides = url.searchParams.getAll('host');
+  const local = (host: string) => ['127.0.0.1', 'localhost', '[::1]'].includes(host) || host.startsWith('/');
+  if (!local(url.hostname) || overrides.length > 1 || overrides.some((host) => !local(host))) {
+    throw new Error('This check requires a local test database.');
+  }
+  return url.href;
+}
+
 export function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
     nodeEnv: 'test',
@@ -61,6 +71,43 @@ export function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     aiModerationModel: 'gemini-3.5-flash-lite',
     aiModerationTimeoutMs: 8000,
     aiModerationMaxConcurrency: 5,
+    aiCommentaryEnabled: false,
+    aiCommentaryModel: 'gemini-3.5-flash-lite',
+    aiCommentaryTimeoutMs: 8000,
+    aiCommentaryMaxConcurrency: 2,
+    aiCommentaryBatchSize: 2,
+    aiCommentaryMaxBatchWaitMs: 2800,
+    aiCommentaryMaxAttempts: 3,
+    aiCommentaryRetryBaseMs: 2000,
+    aiCommentaryRetryMaxMs: 30_000,
+    aiCommentaryLeaseMs: 30_000,
+    aiCommentaryPollMs: 5000,
+    aiCommentaryMaxJobAgeMs: 90_000,
+    askAiEnabled: false,
+    askAiModel: 'gemini-3.5-flash-lite',
+    askAiTimeoutMs: 6000,
+    askAiMaxConcurrency: 4,
+    askRateLimitGuest: 10,
+    askRateLimitUser: 20,
+    inningsSummaryEnabled: false,
+    inningsSummaryModel: 'gemini-3.5-flash-lite',
+    inningsSummaryTimeoutMs: 6000,
+    inningsSummaryMaxAttempts: 2,
+    inningsSummaryLeaseMs: 30_000,
+    inningsSummaryPollMs: 3000,
+    inningsSummaryRetryBaseMs: 2000,
+    inningsSummaryRetryMaxMs: 20_000,
+    pushNotificationsEnabled: false,
+    pushVapidPublicKey: undefined,
+    pushVapidPrivateKey: undefined,
+    pushVapidSubject: undefined,
+    pushWorkerConcurrency: 4,
+    pushWorkerMaxAttempts: 3,
+    pushWorkerTimeoutMs: 5000,
+    pushWorkerLeaseMs: 30_000,
+    pushWorkerPollMs: 5000,
+    pushWorkerMaxJobAgeMs: 60_000,
+    pushMaxSubscriptionsPerUser: 5,
     ...overrides,
   };
 }
@@ -85,7 +132,7 @@ export async function prepareTestDatabase(pool: Pool): Promise<void> {
     // Check the exact connection used for the reset, before modifying any data.
     await verifyTestDatabase(client);
     await client.query(
-      'TRUNCATE TABLE chat_messages, match_chat_state, chat_rate_limit_state, predictions, balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
+      'TRUNCATE TABLE push_outbox_jobs, push_subscriptions, innings_summaries, commentary_jobs, match_commentary_state, chat_messages, match_chat_state, chat_rate_limit_state, predictions, balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
     );
   } finally {
     client.release();

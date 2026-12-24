@@ -3,6 +3,10 @@ import type { Duplex } from 'node:stream';
 import type { WebSocket } from 'ws';
 import type { PublicChatMessage } from '../chat/chat.types.js';
 import type {
+  InningsSummarySource,
+  InningsSummaryUpdateEvent,
+} from '../innings-summary/innings-summary.types.js';
+import type {
   PredictionSettlementNotification,
   PredictionUpdateReason,
 } from '../predictions/predictions.settlement.js';
@@ -10,6 +14,17 @@ import type { PublicBall } from '../simulator/simulator.types.js';
 
 export interface WsBallFrame extends PublicBall {
   readonly type: 'ball';
+}
+
+export interface WsPredictionsUpdatedFrame {
+  readonly type: 'predictions_updated';
+  readonly matchId: string;
+  readonly asOfSeq: number;
+  readonly cycleNumber: number;
+  readonly innings: 1 | 2;
+  readonly over: number;
+  readonly reason: PredictionUpdateReason;
+  readonly leaderboardChanged: boolean;
 }
 
 export interface WsChatMessageFrame {
@@ -27,15 +42,33 @@ export interface WsChatResetFrame {
   readonly latestChatSeq: number;
 }
 
-export interface WsPredictionsUpdatedFrame {
-  readonly type: 'predictions_updated';
+export interface WsCommentaryUpdatedFrame {
+  readonly type: 'commentary_updated';
   readonly matchId: string;
-  readonly asOfSeq: number;
+  readonly cycleNumber: number;
+  readonly commentarySeq: number;
+  readonly ballSeq: number;
+  readonly commentary: string;
+  readonly commentaryStatus: 'ready' | 'failed';
+  readonly source: 'ai' | 'fallback';
+}
+
+export interface WsCommentaryResetFrame {
+  readonly type: 'commentary_reset';
+  readonly matchId: string;
+  readonly reason: 'CURSOR_AHEAD';
+  readonly latestCommentarySeq: number;
+}
+
+export interface WsInningsSummaryUpdatedFrame {
+  readonly type: 'innings_summary_updated';
+  readonly matchId: string;
   readonly cycleNumber: number;
   readonly innings: 1 | 2;
-  readonly over: number;
-  readonly reason: PredictionUpdateReason;
-  readonly leaderboardChanged: boolean;
+  readonly endSeq: number;
+  readonly status: 'ready' | 'fallback';
+  readonly source: InningsSummarySource;
+  readonly revision: number;
 }
 
 export interface WsErrorFrame {
@@ -48,6 +81,7 @@ export interface WsErrorFrame {
 export interface WsHubOptions {
   readonly replayBatchSize?: number;
   readonly chatReplayBatchSize?: number;
+  readonly commentaryReplayBatchSize?: number;
   readonly maxBufferedBytes?: number;
   readonly backpressureTimeoutMs?: number;
   readonly heartbeatIntervalMs?: number;
@@ -56,6 +90,8 @@ export interface WsHubOptions {
   readonly onReplayBatchSent?: (matchId: string, batchIndex: number) => void | Promise<void>;
   /** Optional test hook invoked between chat replay batches. */
   readonly onChatReplayBatchSent?: (matchId: string, batchIndex: number) => void | Promise<void>;
+  /** Optional test hook invoked between commentary replay batches. */
+  readonly onCommentaryReplayBatchSent?: (matchId: string, batchIndex: number) => void | Promise<void>;
   /** Optional override for reading socket bufferedAmount in tests. */
   readonly getBufferedAmount?: (ws: WebSocket) => number;
 }
@@ -76,6 +112,8 @@ export interface WsHub {
     predictionUpdate?: PredictionSettlementNotification | null,
   ) => void;
   readonly notifyChatMatch: (matchId: string) => void;
+  readonly notifyCommentaryMatch: (matchId: string) => void;
+  readonly notifySummaryUpdate?: (event: InningsSummaryUpdateEvent) => void;
   readonly stop: () => Promise<void>;
   readonly getStats: () => WsHubStats;
 }

@@ -182,4 +182,94 @@ describe('Match ball replay, scorecard, and admin simulate REST contract', () =>
     const futureSince = await request(app).get('/api/matches/demo/balls?since=99').expect(200);
     expect(futureSince.body).toEqual({ balls: [] });
   });
+
+  it('pages a bounded cycle history beyond the live-feed limit across both innings', async () => {
+    const cycleId = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO match_cycles (id, match_id, cycle_number, status, ended_at)
+       VALUES ($1, 'demo', 1, 'completed', now())`,
+      [cycleId],
+    );
+    await pool.query(
+      `INSERT INTO balls (
+         match_id, cycle_id, seq, innings, over_number, ball_number,
+         batter, non_striker, bowler, runs_off_bat, total_runs,
+         penalty_runs, runs_run, is_free_hit, score_after_runs,
+         score_after_wickets, score_after_legal_balls, shot_angle, distance,
+         pitch_x, pitch_y, speed_kmh, length, shot_type
+       )
+       SELECT
+         'demo',
+         $1::uuid,
+         n::bigint,
+         CASE WHEN n <= 105 THEN 1 ELSE 2 END,
+         ((CASE WHEN n <= 105 THEN n ELSE n - 105 END) - 1) / 6,
+         ((CASE WHEN n <= 105 THEN n ELSE n - 105 END) - 1) % 6 + 1,
+         'IND-01',
+         'IND-02',
+         'AUS-08',
+         1,
+         1,
+         0,
+         1,
+         false,
+         CASE WHEN n <= 105 THEN n ELSE n - 105 END,
+         0,
+         CASE WHEN n <= 105 THEN n ELSE n - 105 END,
+         90,
+         25,
+         0,
+         3.5,
+         138,
+         'good',
+         'straight_drive'
+       FROM generate_series(1, 161) AS n`,
+      [cycleId],
+    );
+
+    const app = createTestApp(pool);
+    const collected: Array<{ seq: number; cycleId: string; innings: number }> = [];
+    let since = 0;
+    let through: number | undefined;
+    let firstSeq: number | null = null;
+    let hasMore = true;
+    while (hasMore) {
+      const params = new URLSearchParams({ since: String(since), limit: '50' });
+      if (through !== undefined) params.set('through', String(through));
+      const response = await request(app)
+        .get(`/api/matches/demo/cycles/${cycleId}/balls?${params.toString()}`)
+        .expect(200);
+      through ??= response.body.highWaterSeq as number;
+      firstSeq ??= response.body.firstSeq as number;
+      expect(response.body.highWaterSeq).toBe(161);
+      expect(response.body.firstSeq).toBe(1);
+      collected.push(...response.body.balls);
+      since = response.body.pagination.nextSince;
+      hasMore = response.body.pagination.hasMore;
+    }
+
+    expect(firstSeq).toBe(1);
+    expect(collected).toHaveLength(161);
+    expect(collected.map((ball) => ball.seq)).toEqual(
+      Array.from({ length: 161 }, (_, index) => index + 1),
+    );
+    expect(collected.every((ball) => ball.cycleId === cycleId)).toBe(true);
+    expect(new Set(collected.map((ball) => ball.innings))).toEqual(new Set([1, 2]));
+    expect(collected[105]?.innings).toBe(2);
+
+    await request(app)
+      .get(`/api/matches/demo/cycles/not-a-uuid/balls`)
+      .expect(404);
+    await request(app)
+      .get(`/api/matches/demo/cycles/${cycleId}/balls?limit=501`)
+      .expect(400);
+    await request(app)
+      .get(`/api/matches/demo/cycles/${cycleId}/balls?through=162`)
+      .expect(400);
+    await request(app)
+      .get(`/api/matches/unknown/cycles/${cycleId}/balls`)
+      .expect(404);
+    await pool.query('DELETE FROM balls WHERE cycle_id = $1', [cycleId]);
+    await pool.query('DELETE FROM match_cycles WHERE id = $1', [cycleId]);
+  });
 });

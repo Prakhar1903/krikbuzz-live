@@ -41,6 +41,11 @@ const booleanFlagSchema = z
   .default('false')
   .transform((value) => value === 'true');
 
+const booleanDefaultTrueSchema = z
+  .enum(['true', 'false'])
+  .default('true')
+  .transform((value) => value === 'true');
+
 export const moderationEnvSchema = z.object({
   AI_PROVIDER: z.enum(['gemini', 'disabled']).default('gemini'),
   GEMINI_API_KEY: z
@@ -55,6 +60,64 @@ export const moderationEnvSchema = z.object({
     .default('gemini-3.5-flash-lite'),
   AI_MODERATION_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(8000),
   AI_MODERATION_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(5),
+});
+
+export const commentaryEnvSchema = z.object({
+  AI_COMMENTARY_ENABLED: booleanFlagSchema,
+  AI_COMMENTARY_MODEL: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,63}$/i, 'Invalid Gemini model identifier.')
+    .default('gemini-3.5-flash-lite'),
+  AI_COMMENTARY_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(8000),
+  AI_COMMENTARY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+  AI_COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(6).default(2),
+  AI_COMMENTARY_MAX_BATCH_WAIT_MS: z.coerce.number().int().min(0).max(15_000).default(2800),
+  AI_COMMENTARY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
+  AI_COMMENTARY_RETRY_BASE_MS: z.coerce.number().int().min(100).max(30_000).default(2000),
+  AI_COMMENTARY_RETRY_MAX_MS: z.coerce.number().int().min(500).max(120_000).default(30_000),
+  AI_COMMENTARY_LEASE_MS: z.coerce.number().int().min(5_000).max(120_000).default(30_000),
+  AI_COMMENTARY_POLL_MS: z.coerce.number().int().min(500).max(60_000).default(5000),
+  AI_COMMENTARY_MAX_JOB_AGE_MS: z.coerce.number().int().min(5_000).max(600_000).default(90_000),
+});
+
+export const askEnvSchema = z.object({
+  ASK_AI_ENABLED: booleanDefaultTrueSchema,
+  ASK_AI_MODEL: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,63}$/i, 'Invalid Gemini model identifier.')
+    .default('gemini-3.5-flash-lite'),
+  ASK_AI_TIMEOUT_MS: z.coerce.number().int().min(500).max(15_000).default(10000),
+  ASK_AI_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(4),
+  ASK_RATE_LIMIT_GUEST: z.coerce.number().int().min(1).max(120).default(10),
+  ASK_RATE_LIMIT_USER: z.coerce.number().int().min(1).max(240).default(20),
+});
+
+export const pushEnvSchema = z.object({
+  PUSH_NOTIFICATIONS_ENABLED: booleanFlagSchema,
+  PUSH_VAPID_PUBLIC_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  PUSH_VAPID_PRIVATE_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  PUSH_VAPID_SUBJECT: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  PUSH_WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(4),
+  PUSH_WORKER_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(3),
+  PUSH_WORKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(15_000).default(5000),
+  PUSH_WORKER_LEASE_MS: z.coerce.number().int().min(5_000).max(120_000).default(30_000),
+  PUSH_WORKER_POLL_MS: z.coerce.number().int().min(500).max(60_000).default(5000),
+  PUSH_WORKER_MAX_JOB_AGE_MS: z.coerce.number().int().min(5_000).max(300_000).default(60_000),
+  PUSH_MAX_SUBSCRIPTIONS_PER_USER: z.coerce.number().int().min(1).max(20).default(5),
 });
 
 const envSchema = z.object({
@@ -85,6 +148,21 @@ const envSchema = z.object({
   SIMULATOR_SEED: z.coerce.number().int().min(0).max(4294967295).default(20261221),
   SIMULATOR_RECOVERY_POLICY: z.enum(['fail', 'abort_and_restart']).default('fail'),
   ...moderationEnvSchema.shape,
+  ...commentaryEnvSchema.shape,
+  ...askEnvSchema.shape,
+  INNINGS_SUMMARY_ENABLED: booleanDefaultTrueSchema,
+  INNINGS_SUMMARY_MODEL: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,63}$/i, 'Invalid Gemini model identifier.')
+    .default('gemini-3.5-flash-lite'),
+  INNINGS_SUMMARY_TIMEOUT_MS: z.coerce.number().int().min(500).max(20_000).default(10_000),
+  INNINGS_SUMMARY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(2),
+  INNINGS_SUMMARY_LEASE_MS: z.coerce.number().int().min(5_000).max(120_000).default(30_000),
+  INNINGS_SUMMARY_POLL_MS: z.coerce.number().int().min(500).max(60_000).default(3_000),
+  INNINGS_SUMMARY_RETRY_BASE_MS: z.coerce.number().int().min(100).max(30_000).default(2_000),
+  INNINGS_SUMMARY_RETRY_MAX_MS: z.coerce.number().int().min(500).max(120_000).default(20_000),
+  ...pushEnvSchema.shape,
 });
 
 export type SimulatorRecoveryPolicy = 'fail' | 'abort_and_restart';
@@ -113,6 +191,43 @@ export interface AppConfig {
   aiModerationModel: string;
   aiModerationTimeoutMs: number;
   aiModerationMaxConcurrency: number;
+  aiCommentaryEnabled: boolean;
+  aiCommentaryModel: string;
+  aiCommentaryTimeoutMs: number;
+  aiCommentaryMaxConcurrency: number;
+  aiCommentaryBatchSize: number;
+  aiCommentaryMaxBatchWaitMs: number;
+  aiCommentaryMaxAttempts: number;
+  aiCommentaryRetryBaseMs: number;
+  aiCommentaryRetryMaxMs: number;
+  aiCommentaryLeaseMs: number;
+  aiCommentaryPollMs: number;
+  aiCommentaryMaxJobAgeMs: number;
+  askAiEnabled: boolean;
+  askAiModel: string;
+  askAiTimeoutMs: number;
+  askAiMaxConcurrency: number;
+  askRateLimitGuest: number;
+  askRateLimitUser: number;
+  inningsSummaryEnabled: boolean;
+  inningsSummaryModel: string;
+  inningsSummaryTimeoutMs: number;
+  inningsSummaryMaxAttempts: number;
+  inningsSummaryLeaseMs: number;
+  inningsSummaryPollMs: number;
+  inningsSummaryRetryBaseMs: number;
+  inningsSummaryRetryMaxMs: number;
+  pushNotificationsEnabled: boolean;
+  pushVapidPublicKey?: string;
+  pushVapidPrivateKey?: string;
+  pushVapidSubject?: string;
+  pushWorkerConcurrency: number;
+  pushWorkerMaxAttempts: number;
+  pushWorkerTimeoutMs: number;
+  pushWorkerLeaseMs: number;
+  pushWorkerPollMs: number;
+  pushWorkerMaxJobAgeMs: number;
+  pushMaxSubscriptionsPerUser: number;
 }
 
 export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -152,6 +267,43 @@ export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfi
     aiModerationModel: data.AI_MODERATION_MODEL,
     aiModerationTimeoutMs: data.AI_MODERATION_TIMEOUT_MS,
     aiModerationMaxConcurrency: data.AI_MODERATION_MAX_CONCURRENCY,
+    aiCommentaryEnabled: data.AI_COMMENTARY_ENABLED,
+    aiCommentaryModel: data.AI_COMMENTARY_MODEL,
+    aiCommentaryTimeoutMs: data.AI_COMMENTARY_TIMEOUT_MS,
+    aiCommentaryMaxConcurrency: data.AI_COMMENTARY_MAX_CONCURRENCY,
+    aiCommentaryBatchSize: data.AI_COMMENTARY_BATCH_SIZE,
+    aiCommentaryMaxBatchWaitMs: data.AI_COMMENTARY_MAX_BATCH_WAIT_MS,
+    aiCommentaryMaxAttempts: data.AI_COMMENTARY_MAX_ATTEMPTS,
+    aiCommentaryRetryBaseMs: data.AI_COMMENTARY_RETRY_BASE_MS,
+    aiCommentaryRetryMaxMs: data.AI_COMMENTARY_RETRY_MAX_MS,
+    aiCommentaryLeaseMs: data.AI_COMMENTARY_LEASE_MS,
+    aiCommentaryPollMs: data.AI_COMMENTARY_POLL_MS,
+    aiCommentaryMaxJobAgeMs: data.AI_COMMENTARY_MAX_JOB_AGE_MS,
+    askAiEnabled: data.ASK_AI_ENABLED,
+    askAiModel: data.ASK_AI_MODEL,
+    askAiTimeoutMs: data.ASK_AI_TIMEOUT_MS,
+    askAiMaxConcurrency: data.ASK_AI_MAX_CONCURRENCY,
+    askRateLimitGuest: data.ASK_RATE_LIMIT_GUEST,
+    askRateLimitUser: data.ASK_RATE_LIMIT_USER,
+    inningsSummaryEnabled: data.INNINGS_SUMMARY_ENABLED,
+    inningsSummaryModel: data.INNINGS_SUMMARY_MODEL,
+    inningsSummaryTimeoutMs: data.INNINGS_SUMMARY_TIMEOUT_MS,
+    inningsSummaryMaxAttempts: data.INNINGS_SUMMARY_MAX_ATTEMPTS,
+    inningsSummaryLeaseMs: data.INNINGS_SUMMARY_LEASE_MS,
+    inningsSummaryPollMs: data.INNINGS_SUMMARY_POLL_MS,
+    inningsSummaryRetryBaseMs: data.INNINGS_SUMMARY_RETRY_BASE_MS,
+    inningsSummaryRetryMaxMs: data.INNINGS_SUMMARY_RETRY_MAX_MS,
+    pushNotificationsEnabled: data.PUSH_NOTIFICATIONS_ENABLED,
+    pushVapidPublicKey: data.PUSH_VAPID_PUBLIC_KEY,
+    pushVapidPrivateKey: data.PUSH_VAPID_PRIVATE_KEY,
+    pushVapidSubject: data.PUSH_VAPID_SUBJECT,
+    pushWorkerConcurrency: data.PUSH_WORKER_CONCURRENCY,
+    pushWorkerMaxAttempts: data.PUSH_WORKER_MAX_ATTEMPTS,
+    pushWorkerTimeoutMs: data.PUSH_WORKER_TIMEOUT_MS,
+    pushWorkerLeaseMs: data.PUSH_WORKER_LEASE_MS,
+    pushWorkerPollMs: data.PUSH_WORKER_POLL_MS,
+    pushWorkerMaxJobAgeMs: data.PUSH_WORKER_MAX_JOB_AGE_MS,
+    pushMaxSubscriptionsPerUser: data.PUSH_MAX_SUBSCRIPTIONS_PER_USER,
   };
 }
 

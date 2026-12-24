@@ -82,6 +82,7 @@ export interface ScorecardInningsView {
 }
 
 export interface ScorecardResponse {
+  readonly latestCommentarySeq?: number;
   readonly match: {
     readonly id: string;
     readonly teamA: string;

@@ -8,7 +8,12 @@ export interface ParsedWsUpgradeQuery {
   readonly since: number | null;
   readonly subscribePredictions: boolean;
   readonly subscribeChat: boolean;
+  readonly subscribeCommentary: boolean;
+  readonly subscribeSummaries: boolean;
+  /** null means omitted -> start at current chat live edge (latestChatSeq). */
   readonly chatSince: number | null;
+  /** null means omitted -> start at current commentary live edge (latestCommentarySeq). */
+  readonly commentarySince: number | null;
 }
 
 const VALID_MATCH_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -60,6 +65,8 @@ export function parseWsUpgradeRequest(req: IncomingMessage): ParsedWsUpgradeQuer
   }
   let subscribePredictions = false;
   let subscribeChat = false;
+  let subscribeCommentary = false;
+  let subscribeSummaries = false;
   if (updatesValues.length === 1) {
     const rawUpdates = updatesValues[0]!;
     if (rawUpdates.length === 0) {
@@ -74,12 +81,14 @@ export function parseWsUpgradeRequest(req: IncomingMessage): ParsedWsUpgradeQuer
     for (const token of tokens) {
       if (
         token !== 'predictions' &&
-        token !== 'chat'
+        token !== 'chat' &&
+        token !== 'commentary' &&
+        token !== 'summaries'
       ) {
         throw new AppError(
           400,
           'VALIDATION_ERROR',
-          'Query parameter "updates" must contain only "predictions" and/or "chat".',
+          'Query parameter "updates" must contain only "predictions", "chat", "commentary", and/or "summaries".',
         );
       }
       if (seen.has(token)) {
@@ -92,6 +101,8 @@ export function parseWsUpgradeRequest(req: IncomingMessage): ParsedWsUpgradeQuer
       seen.add(token);
       if (token === 'predictions') subscribePredictions = true;
       if (token === 'chat') subscribeChat = true;
+      if (token === 'commentary') subscribeCommentary = true;
+      if (token === 'summaries') subscribeSummaries = true;
     }
   }
 
@@ -113,11 +124,32 @@ export function parseWsUpgradeRequest(req: IncomingMessage): ParsedWsUpgradeQuer
   const chatSince =
     chatSinceValues.length === 0 ? null : parseSinceQueryParam(chatSinceValues[0]);
 
+  const commentarySinceValues = url.searchParams.getAll('commentarySince');
+  if (commentarySinceValues.length > 1) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Duplicate query parameter "commentarySince" is not allowed.',
+    );
+  }
+  if (commentarySinceValues.length === 1 && !subscribeCommentary) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Query parameter "commentarySince" requires "updates=commentary".',
+    );
+  }
+  const commentarySince =
+    commentarySinceValues.length === 0 ? null : parseSinceQueryParam(commentarySinceValues[0]);
+
   return {
     matchId,
     since,
     subscribePredictions,
     subscribeChat,
+    subscribeCommentary,
+    subscribeSummaries,
     chatSince,
+    commentarySince,
   };
 }

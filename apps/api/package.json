@@ -13,7 +13,8 @@
     "db:seed": "node --env-file-if-exists=../../.env dist/db/seed.js",
     "admin:seed": "node --env-file-if-exists=../../.env dist/db/seed-admin.js",
     "db:deploy": "node --env-file-if-exists=../../.env dist/db/deploy.js",
-    "simulate:verify": "node --import tsx tests/cricket/run-simulation.ts"
+    "simulate:verify": "node --import tsx tests/cricket/run-simulation.ts",
+    "benchmark:granite": "node --env-file-if-exists=../../.env --import tsx tests/ai/run-session-57a-granite-benchmark.ts"
   },
   "dependencies": {
     "@krikbuzz/shared": "*",

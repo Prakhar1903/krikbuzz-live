@@ -5,17 +5,31 @@ import type { Pool } from 'pg';
 import type { ApiErrorBody } from '@krikbuzz/shared';
 import { requireRole } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
+import {
+  getCommentaryHighWaterSeq,
+  readCommentaryUpdatesInRange,
+} from '../commentary/commentary.repository.js';
 import type { SimulatorScheduler } from '../simulator/simulator.scheduler.js';
 import type { SimulatorService } from '../simulator/simulator.service.js';
 import {
+  fetchCycleBallBatch,
   fetchBallBatch,
+  getCycleBallBounds,
   getMatchHighWaterSeq,
   getScorecardSnapshot,
   listMatches,
 } from './matches.queries.js';
-import { emptySimulateBodySchema, parseSinceQueryParam } from './matches.schemas.js';
+import {
+  emptySimulateBodySchema,
+  parseBoundedLimitQueryParam,
+  parseOptionalNonNegativeIntQueryParam,
+  parseSinceQueryParam,
+} from './matches.schemas.js';
 
 const DEFAULT_REPLAY_BATCH_SIZE = 500;
+const DEFAULT_CYCLE_PAGE_SIZE = 200;
+const MAX_CYCLE_PAGE_SIZE = 500;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface MatchesRouterDeps {
   readonly pool: Pool;
@@ -95,6 +109,59 @@ export function createMatchesRouter(deps: MatchesRouterDeps): Router {
     }
 
     res.status(200).json(scorecard);
+  });
+
+  router.get('/:id/cycles/:cycleId/balls', async (req, res) => {
+    const matchId = String(req.params.id ?? '').trim();
+    const cycleId = String(req.params.cycleId ?? '').trim();
+    if (!matchId || !UUID_REGEX.test(cycleId)) {
+      throw new AppError(404, 'MATCH_NOT_FOUND', 'Match cycle was not found.');
+    }
+
+    const since = parseSinceQueryParam(req.query.since);
+    const requestedThrough = parseOptionalNonNegativeIntQueryParam(
+      req.query.through,
+      'through',
+    );
+    const limit = parseBoundedLimitQueryParam(
+      req.query.limit,
+      DEFAULT_CYCLE_PAGE_SIZE,
+      MAX_CYCLE_PAGE_SIZE,
+    );
+    const bounds = await getCycleBallBounds(deps.pool, matchId, cycleId);
+    if (!bounds) {
+      throw new AppError(404, 'MATCH_NOT_FOUND', 'Match cycle was not found.');
+    }
+    if (requestedThrough !== undefined && requestedThrough > bounds.latestSeq) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Query parameter "through" cannot exceed the cycle sequence.',
+      );
+    }
+
+    const highWaterSeq = requestedThrough ?? bounds.latestSeq;
+    const rows = await fetchCycleBallBatch(deps.pool, {
+      matchId,
+      cycleId,
+      afterSeq: since,
+      throughSeq: highWaterSeq,
+      limit: limit + 1,
+    });
+    const hasMore = rows.length > limit;
+    const balls = hasMore ? rows.slice(0, limit) : rows;
+    res.status(200).json({
+      matchId,
+      cycleId,
+      cycleNumber: bounds.cycleNumber,
+      firstSeq: bounds.firstSeq,
+      highWaterSeq,
+      balls,
+      pagination: {
+        hasMore,
+        nextSince: balls.length > 0 ? balls[balls.length - 1]!.seq : since,
+      },
+    });
   });
 
   router.get('/:id/balls', async (req, res) => {
@@ -188,6 +255,69 @@ export function createMatchesRouter(deps: MatchesRouterDeps): Router {
     } finally {
       req.off('close', onClose);
     }
+  });
+
+  router.get('/:id/commentary', async (req, res) => {
+    const matchId = String(req.params.id ?? '').trim();
+    if (!matchId) {
+      throw new AppError(404, 'MATCH_NOT_FOUND', 'Match was not found.');
+    }
+
+    const highWaterBallSeq = await getMatchHighWaterSeq(deps.pool, matchId);
+    if (highWaterBallSeq === null) {
+      throw new AppError(404, 'MATCH_NOT_FOUND', `Match "${matchId}" was not found.`);
+    }
+
+    const since = parseSinceQueryParam(req.query.since);
+    let limit = 100;
+    if (req.query.limit !== undefined) {
+      const rawLimit = typeof req.query.limit === 'string' && /^\d+$/.test(req.query.limit)
+        ? Number(req.query.limit) : NaN;
+      if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || rawLimit > 500) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'Query parameter "limit" must be an integer between 1 and 500.',
+        );
+      }
+      limit = rawLimit;
+    }
+
+    const latestCommentarySeq = await getCommentaryHighWaterSeq(deps.pool, matchId);
+    if (since >= latestCommentarySeq) {
+      res.status(200).json({
+        matchId,
+        latestCommentarySeq,
+        updates: [],
+        pagination: {
+          hasMore: false,
+          nextSince: since,
+        },
+      });
+      return;
+    }
+
+    const rows = await readCommentaryUpdatesInRange(
+      deps.pool,
+      matchId,
+      since,
+      latestCommentarySeq,
+      limit + 1,
+    );
+    const hasMore = rows.length > limit;
+    const updates = hasMore ? rows.slice(0, limit) : rows;
+    const nextSince =
+      updates.length > 0 ? updates[updates.length - 1]!.commentarySeq : since;
+
+    res.status(200).json({
+      matchId,
+      latestCommentarySeq,
+      updates,
+      pagination: {
+        hasMore,
+        nextSince,
+      },
+    });
   });
 
   router.post(

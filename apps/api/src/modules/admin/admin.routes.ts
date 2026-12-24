@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from 'express';
 import type { Pool } from 'pg';
 import { checkDatabaseReadiness } from '../../db/pool.js';
 import { requireRole } from '../../middleware/auth.js';
+import type { CommentaryWorker } from '../commentary/commentary.worker.js';
 import type { SimulatorScheduler } from '../simulator/simulator.scheduler.js';
 
 export function createAdminRouter(
@@ -11,6 +12,7 @@ export function createAdminRouter(
     nodeEnv: string;
     readinessTimeoutMs: number;
     simulatorScheduler?: SimulatorScheduler;
+    commentaryWorker?: CommentaryWorker;
   },
 ): Router {
   const router = Router();
@@ -19,6 +21,9 @@ export function createAdminRouter(
     const dbReady = await checkDatabaseReadiness(pool, options.readinessTimeoutMs);
     const simulator = options.simulatorScheduler
       ? await options.simulatorScheduler.getStatus()
+      : undefined;
+    const commentary = options.commentaryWorker
+      ? await options.commentaryWorker.getStatus()
       : undefined;
 
     res.status(200).json({
@@ -29,6 +34,7 @@ export function createAdminRouter(
       uptimeSeconds: Math.floor(process.uptime()),
       nodeVersion: process.version,
       ...(simulator !== undefined ? { simulator } : {}),
+      ...(commentary !== undefined ? { commentary } : {}),
     });
   });
 
