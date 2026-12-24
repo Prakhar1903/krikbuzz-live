@@ -1,10 +1,12 @@
 import { useRef, type KeyboardEvent } from 'react';
+import { formatUnreadBadgeCount } from '../../utils/chatHelpers';
 
-export type MatchTab = 'live' | 'scorecard' | 'predictions' | 'leaderboard' | 'info';
+export type MatchTab = 'live' | 'scorecard' | 'predictions' | 'leaderboard' | 'chat' | 'info';
 
 export interface MatchNavigationProps {
   readonly activeTab: MatchTab;
   readonly onSelectTab: (tab: MatchTab) => void;
+  readonly chatUnreadCount?: number;
 }
 
 const TABS: ReadonlyArray<{ readonly id: MatchTab; readonly label: string }> = [
@@ -12,10 +14,15 @@ const TABS: ReadonlyArray<{ readonly id: MatchTab; readonly label: string }> = [
   { id: 'scorecard', label: 'Scorecard' },
   { id: 'predictions', label: 'Predictions' },
   { id: 'leaderboard', label: 'Leaderboard' },
+  { id: 'chat', label: 'Fan Chat' },
   { id: 'info', label: 'Match Info' },
 ];
 
-export function MatchNavigation({ activeTab, onSelectTab }: MatchNavigationProps) {
+export function MatchNavigation({
+  activeTab,
+  onSelectTab,
+  chatUnreadCount = 0,
+}: MatchNavigationProps) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -40,9 +47,10 @@ export function MatchNavigation({ activeTab, onSelectTab }: MatchNavigationProps
 
   return (
     <nav aria-label="Match sections" className="border-b border-[var(--border)]">
-      <div role="tablist" className="flex items-center gap-1 sm:gap-2">
+      <div role="tablist" className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:gap-2">
         {TABS.map((tab, index) => {
           const isSelected = activeTab === tab.id;
+          const unreadLabel = tab.id === 'chat' ? formatUnreadBadgeCount(chatUnreadCount) : '';
           return (
             <button
               key={tab.id}
@@ -54,16 +62,29 @@ export function MatchNavigation({ activeTab, onSelectTab }: MatchNavigationProps
               role="tab"
               aria-selected={isSelected}
               aria-controls={`tabpanel-${tab.id}`}
+              aria-label={
+                tab.id === 'chat' && chatUnreadCount > 0
+                  ? `Fan Chat, ${chatUnreadCount} unread ${chatUnreadCount === 1 ? 'message' : 'messages'}`
+                  : undefined
+              }
               tabIndex={isSelected ? 0 : -1}
               onKeyDown={(e) => handleKeyDown(e, index)}
               onClick={() => onSelectTab(tab.id)}
-              className={`relative min-h-[44px] px-3.5 py-2.5 text-[14px] font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] sm:px-4 ${
+              className={`relative min-h-[44px] shrink-0 whitespace-nowrap px-3.5 py-2.5 text-[14px] font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] sm:px-4 ${
                 isSelected
                   ? 'text-[var(--primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <span>{tab.label}</span>
+              {unreadLabel && (
+                <span
+                  aria-hidden="true"
+                  className="ml-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 py-0.5 text-[10px] leading-none font-bold text-[var(--primary-contrast)] tabular-nums"
+                >
+                  {unreadLabel}
+                </span>
+              )}
               {isSelected && (
                 <span
                   aria-hidden="true"

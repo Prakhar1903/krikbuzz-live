@@ -7,6 +7,7 @@ import {
   parseWsMessage,
 } from '../services/matchSocket';
 import type { PublicBall } from '../types/liveMatch';
+import type { WsChatMessageFrame, WsChatResetFrame } from '../types/chat';
 import type { WsPredictionsUpdatedFrame } from '../types/predictions';
 import { formatFactualCommentary } from '../utils/deliveryFormat';
 import {
@@ -17,6 +18,11 @@ import {
 
 export interface UseLiveMatchOptions {
   readonly subscribePredictions?: boolean;
+  readonly subscribeChat?: boolean;
+  readonly getChatSince?: () => number | undefined;
+  readonly onChatLiveEdge?: () => void;
+  readonly onChatMessage?: (event: WsChatMessageFrame) => void;
+  readonly onChatReset?: (event: WsChatResetFrame) => void;
   readonly onPredictionsUpdated?: (event: WsPredictionsUpdatedFrame) => void;
   readonly onSynchronized?: (isReconnect: boolean) => void;
 }
@@ -33,10 +39,19 @@ export function useLiveMatch(
   options: UseLiveMatchOptions = {},
 ): UseLiveMatchResult {
   const subscribePredictions = Boolean(options.subscribePredictions);
+  const subscribeChat = Boolean(options.subscribeChat);
   const [state, dispatch] = useReducer(liveMatchReducer, initialLiveMatchState);
   const [announcement, setAnnouncement] = useState('');
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
 
+  const chatLiveEdgeRef = useRef(options.onChatLiveEdge);
+  chatLiveEdgeRef.current = options.onChatLiveEdge;
+  const getChatSinceRef = useRef(options.getChatSince);
+  getChatSinceRef.current = options.getChatSince;
+  const onChatMessageRef = useRef(options.onChatMessage);
+  onChatMessageRef.current = options.onChatMessage;
+  const onChatResetRef = useRef(options.onChatReset);
+  onChatResetRef.current = options.onChatReset;
   const onPredictionsUpdatedRef = useRef(options.onPredictionsUpdated);
   onPredictionsUpdatedRef.current = options.onPredictionsUpdated;
   const onSynchronizedRef = useRef(options.onSynchronized);
@@ -195,8 +210,11 @@ export function useLiveMatch(
         status: isReconnect ? 'synchronizing' : 'connecting',
       });
 
+      const chatSince = subscribeChat ? getChatSinceRef.current?.() : undefined;
       const url = buildMatchWebSocketUrl(matchId, sinceSeq, undefined, {
         subscribePredictions,
+        subscribeChat,
+        chatSince,
       });
       const ws = new WebSocket(url);
       socketRef.current = ws;
@@ -225,6 +243,7 @@ export function useLiveMatch(
           ws.close(1000, 'Stale socket');
           return;
         }
+        if (subscribeChat && chatSince === undefined) chatLiveEdgeRef.current?.();
         if (!isReconnect) {
           finishCatchup();
           return;
@@ -282,6 +301,16 @@ export function useLiveMatch(
           return;
         }
 
+        if (msg.type === 'chat_message') {
+          if (msg.matchId === matchId) onChatMessageRef.current?.(msg);
+          return;
+        }
+
+        if (msg.type === 'chat_reset') {
+          if (msg.matchId === matchId) onChatResetRef.current?.(msg);
+          return;
+        }
+
         if (msg.seq <= lastAppliedSeqRef.current) {
           return;
         }
@@ -335,6 +364,7 @@ export function useLiveMatch(
       closeCurrentSocket,
       isActiveAttempt,
       matchId,
+      subscribeChat,
       runCoalescedScorecardRefresh,
       scheduleReconnect,
       showRecoveryNotice,

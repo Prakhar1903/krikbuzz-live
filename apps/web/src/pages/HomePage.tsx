@@ -7,6 +7,7 @@ import { ErrorState } from '../components/common/ErrorState';
 import { Skeleton } from '../components/common/Skeleton';
 import { AppLayout } from '../components/layout/AppLayout';
 import { LeaderboardPreview } from '../components/leaderboard/LeaderboardPreview';
+import { ChatPreview } from '../components/chat/ChatPreview';
 import { CommentaryFeed } from '../components/matches/CommentaryFeed';
 import { ConnectionStatus } from '../components/matches/ConnectionStatus';
 import { FullScorecard } from '../components/matches/FullScorecard';
@@ -18,10 +19,14 @@ import { MatchScoreboard } from '../components/matches/MatchScoreboard';
 import { StickyScoreboard } from '../components/matches/StickyScoreboard';
 import { PredictionCard } from '../components/predictions/PredictionCard';
 import { PredictionResult } from '../components/predictions/PredictionResult';
+import { useAuth } from '../hooks/useAuth';
+import { useFanChat } from '../hooks/useFanChat';
 import { useLeaderboard, type LeaderboardViewMode } from '../hooks/useLeaderboard';
 import { useLiveMatch } from '../hooks/useLiveMatch';
 import { usePredictions } from '../hooks/usePredictions';
+import type { WsChatMessageFrame, WsChatResetFrame } from '../types/chat';
 import type { WsPredictionsUpdatedFrame } from '../types/predictions';
+import { deriveCricketMoments } from '../utils/chatMoments';
 import { getTeamAbbreviation } from '../utils/format';
 import { computeRunRate, formatCompactChase } from '../utils/scoreFormat';
 
@@ -31,9 +36,12 @@ const PredictionsPanel = lazy(() =>
 const LeaderboardPanel = lazy(() =>
   import('../components/leaderboard/LeaderboardPanel').then((m) => ({ default: m.LeaderboardPanel })),
 );
+const FanChatPanel = lazy(() =>
+  import('../components/chat/FanChatPanel').then((m) => ({ default: m.FanChatPanel })),
+);
 
 function parseTabParam(raw: string | null): MatchTab {
-  if (raw === 'scorecard' || raw === 'predictions' || raw === 'leaderboard' || raw === 'info') {
+  if (raw === 'scorecard' || raw === 'predictions' || raw === 'leaderboard' || raw === 'chat' || raw === 'info') {
     return raw;
   }
   return 'live';
@@ -48,6 +56,19 @@ function toLeaderboardViewMode(tab: MatchTab): LeaderboardViewMode {
 export function HomePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTabParam(searchParams.get('tab'));
+  const { token: authToken, user: authUser, isAuthenticated, expireSession } = useAuth();
+
+  const chatBridgeRef = useRef<{
+    getChatSince: () => number | undefined;
+    onChatLiveEdge: () => void;
+    onChatMessage: (event: WsChatMessageFrame) => void;
+    onChatReset: (event: WsChatResetFrame) => void;
+  }>({
+    getChatSince: () => undefined,
+    onChatLiveEdge: () => {},
+    onChatMessage: () => {},
+    onChatReset: () => {},
+  });
 
   const predBridgeRef = useRef<{
     onUpdated: (event: WsPredictionsUpdatedFrame) => void;
@@ -59,8 +80,21 @@ export function HomePage() {
 
   const { state, announcement, recoveryNotice, retry } = useLiveMatch(DEMO_MATCH_ID, {
     subscribePredictions: true,
+    subscribeChat: true,
+    getChatSince: () => chatBridgeRef.current.getChatSince(),
+    onChatLiveEdge: () => chatBridgeRef.current.onChatLiveEdge(),
+    onChatMessage: (event) => chatBridgeRef.current.onChatMessage(event),
+    onChatReset: (event) => chatBridgeRef.current.onChatReset(event),
     onPredictionsUpdated: (event) => predBridgeRef.current.onUpdated(event),
     onSynchronized: (isReconnect) => predBridgeRef.current.onSynchronized(isReconnect),
+  });
+
+  const chat = useFanChat({
+    matchId: DEMO_MATCH_ID,
+    token: authToken,
+    currentUserId: authUser?.id ?? null,
+    isChatTabActive: activeTab === 'chat',
+    onAuthExpired: () => expireSession('Your session expired. Please sign in again.'),
   });
 
   const predictions = usePredictions({
@@ -103,6 +137,13 @@ export function HomePage() {
       predictions.handleLiveSynchronized();
       leaderboard.handleLiveSynchronized(isReconnect);
     },
+  };
+
+  chatBridgeRef.current = {
+    getChatSince: chat.getChatSince,
+    onChatLiveEdge: chat.retryInitialLoad,
+    onChatMessage: chat.handleWsChatMessage,
+    onChatReset: chat.handleWsChatReset,
   };
 
   const { dismissResultReveal } = predictions;
@@ -216,6 +257,16 @@ export function HomePage() {
   }, [state.scorecard]);
 
   const scorecard = state.scorecard;
+  const latestChatMoment = useMemo(() => {
+    if (!scorecard) return null;
+    const moments = deriveCricketMoments({
+      deliveries: state.feedDeliveries,
+      scorecard,
+      playerNamesById,
+      activeCycleId: scorecard.match.cycleId,
+    });
+    return moments.at(-1) ?? null;
+  }, [playerNamesById, scorecard, state.feedDeliveries]);
   const overlay = state.liveOverlay;
   const currentInnings = scorecard?.currentInnings ?? null;
   const completedInnings = scorecard?.completedInnings ?? [];
@@ -294,6 +345,9 @@ export function HomePage() {
       {/* Polite screen-reader live announcement for newly committed deliveries */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
+      </div>
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {chat.chatAnnouncement}
       </div>
 
       {scorecard && (
@@ -424,7 +478,11 @@ export function HomePage() {
               />
             </div>
 
-            <MatchNavigation activeTab={activeTab} onSelectTab={handleSelectTab} />
+            <MatchNavigation
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              chatUnreadCount={chat.state.unreadCount}
+            />
 
             <div
               role="tabpanel"
@@ -490,6 +548,16 @@ export function HomePage() {
                       onViewStandings={() => handleSelectTab('leaderboard')}
                       onGoToPredictions={() => handleSelectTab('predictions')}
                     />
+                    <ChatPreview
+                      messages={chat.state.messages}
+                      loading={chat.state.loadingInitial}
+                      historyError={chat.state.historyError}
+                      connectionStatus={state.connectionStatus}
+                      unreadCount={chat.state.unreadCount}
+                      currentUserId={authUser?.id ?? null}
+                      latestMoment={latestChatMoment}
+                      onOpenChat={() => handleSelectTab('chat')}
+                    />
                     <InningsInsights
                       innings={currentInnings}
                       liveOverlay={overlay}
@@ -552,6 +620,25 @@ export function HomePage() {
                         predictions.predictionState?.activePrediction,
                     )}
                     onGoToPredictions={() => handleSelectTab('predictions')}
+                  />
+                </Suspense>
+              )}
+
+              {activeTab === 'chat' && (
+                <Suspense fallback={<Skeleton className="h-[440px] w-full" />}>
+                  <FanChatPanel
+                    chat={chat}
+                    connectionStatus={state.connectionStatus}
+                    isAuthenticated={isAuthenticated}
+                    currentUserId={authUser?.id ?? null}
+                    currentUserName={authUser?.name ?? null}
+                    scorecard={scorecard}
+                    liveOverlay={overlay}
+                    feedDeliveries={state.feedDeliveries}
+                    playerNamesById={playerNamesById}
+                    lastAnimatedSeq={state.lastAnimatedSeq}
+                    predictionState={predictions.predictionState}
+                    onOpenPredictions={() => handleSelectTab('predictions')}
                   />
                 </Suspense>
               )}
