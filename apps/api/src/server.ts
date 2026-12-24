@@ -60,6 +60,7 @@ const wsHub = createWsHub({
   logger,
   server,
   simulatorService,
+  chatService,
 });
 
 let shuttingDown = false;

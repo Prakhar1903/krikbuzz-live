@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { WebSocket } from 'ws';
+import type { PublicChatMessage } from '../chat/chat.types.js';
 import type {
   PredictionSettlementNotification,
   PredictionUpdateReason,
@@ -9,6 +10,21 @@ import type { PublicBall } from '../simulator/simulator.types.js';
 
 export interface WsBallFrame extends PublicBall {
   readonly type: 'ball';
+}
+
+export interface WsChatMessageFrame {
+  readonly type: 'chat_message';
+  readonly replay?: boolean;
+  readonly matchId: string;
+  readonly chatSeq: number;
+  readonly message: PublicChatMessage;
+}
+
+export interface WsChatResetFrame {
+  readonly type: 'chat_reset';
+  readonly matchId: string;
+  readonly reason: 'CURSOR_AHEAD';
+  readonly latestChatSeq: number;
 }
 
 export interface WsPredictionsUpdatedFrame {
@@ -31,12 +47,15 @@ export interface WsErrorFrame {
 
 export interface WsHubOptions {
   readonly replayBatchSize?: number;
+  readonly chatReplayBatchSize?: number;
   readonly maxBufferedBytes?: number;
   readonly backpressureTimeoutMs?: number;
   readonly heartbeatIntervalMs?: number;
   readonly reconcileIntervalMs?: number;
   /** Optional test hook invoked between replay batches. */
   readonly onReplayBatchSent?: (matchId: string, batchIndex: number) => void | Promise<void>;
+  /** Optional test hook invoked between chat replay batches. */
+  readonly onChatReplayBatchSent?: (matchId: string, batchIndex: number) => void | Promise<void>;
   /** Optional override for reading socket bufferedAmount in tests. */
   readonly getBufferedAmount?: (ws: WebSocket) => number;
 }
@@ -56,6 +75,7 @@ export interface WsHub {
     matchId: string,
     predictionUpdate?: PredictionSettlementNotification | null,
   ) => void;
+  readonly notifyChatMatch: (matchId: string) => void;
   readonly stop: () => Promise<void>;
   readonly getStats: () => WsHubStats;
 }

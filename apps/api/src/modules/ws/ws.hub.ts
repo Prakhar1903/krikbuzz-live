@@ -5,11 +5,15 @@ import type { Logger } from 'pino';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ApiErrorBody } from '@krikbuzz/shared';
 import { AppError } from '../../utils/errors.js';
+import { getChatHighWaterSeq, readChatMessagesInRange } from '../chat/chat.repository.js';
+import type { ChatService } from '../chat/chat.service.js';
 import { fetchBallBatch, getMatchHighWaterSeq } from '../matches/matches.queries.js';
 import type { PredictionSettlementNotification } from '../predictions/predictions.settlement.js';
 import type { SimulatorService } from '../simulator/simulator.service.js';
 import type {
   WsBallFrame,
+  WsChatMessageFrame,
+  WsChatResetFrame,
   WsErrorFrame,
   WsHub,
   WsHubOptions,
@@ -19,12 +23,19 @@ import type {
 import { parseWsUpgradeRequest } from './ws.validation.js';
 
 const DEFAULT_REPLAY_BATCH_SIZE = 500;
+const DEFAULT_CHAT_REPLAY_BATCH_SIZE = 50;
 const DEFAULT_MAX_BUFFERED_BYTES = 1_048_576; // 1 MiB per socket
 const DEFAULT_BACKPRESSURE_TIMEOUT_MS = 2_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 const DEFAULT_RECONCILE_INTERVAL_MS = 5_000;
 const MAX_CLIENT_MESSAGE_BYTES = 1_024;
 const SHUTDOWN_GRACE_MS = 1_000;
+
+interface ChatConnectionState {
+  cursor: number;
+  phase: 'replaying' | 'live';
+  replayPendingNotify: boolean;
+}
 
 interface WsConnection {
   readonly id: number;
@@ -35,6 +46,7 @@ interface WsConnection {
   state: 'replaying' | 'live' | 'closed';
   replayPendingNotify: boolean;
   pendingPredictionUpdate: WsPredictionsUpdatedFrame | null;
+  chat: ChatConnectionState | null;
   isAlive: boolean;
 }
 
@@ -68,6 +80,8 @@ interface MatchDispatcherState {
   readonly connections: Set<WsConnection>;
   dispatching: boolean;
   pendingWakeup: boolean;
+  chatDispatching: boolean;
+  chatPendingWakeup: boolean;
 }
 
 function writeHttpRejection(
@@ -103,9 +117,11 @@ export function createWsHub(deps: {
   readonly logger: Logger;
   readonly server?: HttpServer;
   readonly simulatorService?: SimulatorService;
+  readonly chatService?: ChatService;
   readonly options?: WsHubOptions;
 }): WsHub {
   const replayBatchSize = deps.options?.replayBatchSize ?? DEFAULT_REPLAY_BATCH_SIZE;
+  const chatReplayBatchSize = deps.options?.chatReplayBatchSize ?? DEFAULT_CHAT_REPLAY_BATCH_SIZE;
   const maxBufferedBytes = deps.options?.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
   const backpressureTimeoutMs =
     deps.options?.backpressureTimeoutMs ?? DEFAULT_BACKPRESSURE_TIMEOUT_MS;
@@ -128,6 +144,8 @@ export function createWsHub(deps: {
         connections: new Set<WsConnection>(),
         dispatching: false,
         pendingWakeup: false,
+        chatDispatching: false,
+        chatPendingWakeup: false,
       };
       matchDispatchers.set(matchId, entry);
     }
@@ -137,10 +155,18 @@ export function createWsHub(deps: {
   const cleanupConnection = (conn: WsConnection): void => {
     if (conn.state === 'closed') return;
     conn.state = 'closed';
+    if (conn.chat) {
+      conn.chat.phase = 'live';
+      conn.chat.replayPendingNotify = false;
+    }
     const dispatcher = matchDispatchers.get(conn.matchId);
     if (dispatcher) {
       dispatcher.connections.delete(conn);
-      if (dispatcher.connections.size === 0 && !dispatcher.dispatching) {
+      if (
+        dispatcher.connections.size === 0 &&
+        !dispatcher.dispatching &&
+        !dispatcher.chatDispatching
+      ) {
         matchDispatchers.delete(conn.matchId);
       }
     }
@@ -175,13 +201,19 @@ export function createWsHub(deps: {
     }
   };
 
-  const waitForBufferSpace = async (conn: WsConnection): Promise<boolean> => {
+  // Reserve buffer capacity for live cricket frames during chat replay.
+  const chatReplayBudget = Math.floor(maxBufferedBytes * 0.75);
+  const waitForBufferSpace = async (
+    conn: WsConnection,
+    payloadBytes = 0,
+    budget = maxBufferedBytes,
+  ): Promise<boolean> => {
     const deadline = Date.now() + backpressureTimeoutMs;
     while (
       !stopped &&
       conn.state !== 'closed' &&
       conn.socket.readyState === WebSocket.OPEN &&
-      readBufferedAmount(conn.socket) > maxBufferedBytes
+      readBufferedAmount(conn.socket) > Math.max(0, budget - payloadBytes)
     ) {
       if (Date.now() >= deadline) {
         closeSlowClient(conn);
@@ -350,12 +382,226 @@ export function createWsHub(deps: {
       deps.logger.error({ err: error, matchId }, 'WebSocket match dispatch failed');
     } finally {
       dispatcher.dispatching = false;
-      if (dispatcher.connections.size === 0) {
+      if (dispatcher.connections.size === 0 && !dispatcher.chatDispatching) {
         matchDispatchers.delete(matchId);
-      } else if (dispatcher.pendingWakeup && !stopped) {
+      } else if (dispatcher.connections.size > 0 && dispatcher.pendingWakeup && !stopped) {
         void runMatchDispatch(matchId);
       }
     }
+  };
+
+  const pumpChatReplay = async (conn: WsConnection, initialChatHighWater: number): Promise<void> => {
+    const chatState = conn.chat;
+    if (!chatState) return;
+
+    let targetHighWater = initialChatHighWater;
+    const isConnOpen = () => !stopped && conn.state !== 'closed';
+
+    try {
+      let batchIndex = 0;
+      while (isConnOpen() && chatState.phase === 'replaying') {
+        if (chatState.cursor < targetHighWater) {
+          const batch = await readChatMessagesInRange(deps.pool, {
+            matchId: conn.matchId,
+            afterSeq: chatState.cursor,
+            throughSeq: targetHighWater,
+            limit: chatReplayBatchSize,
+          });
+
+          if (!isConnOpen() || chatState.phase !== 'replaying') return;
+
+          for (const msg of batch) {
+            if (!isConnOpen() || chatState.phase !== 'replaying') return;
+            if (msg.chatSeq <= chatState.cursor) continue;
+
+            const frame: WsChatMessageFrame = {
+              type: 'chat_message',
+              replay: msg.chatSeq <= initialChatHighWater,
+              matchId: msg.matchId,
+              chatSeq: msg.chatSeq,
+              message: msg,
+            };
+            const payload = JSON.stringify(frame);
+            const payloadBytes = Buffer.byteLength(payload, 'utf8');
+
+            if (readBufferedAmount(conn.socket) + payloadBytes > chatReplayBudget) {
+              const drained = await waitForBufferSpace(conn, payloadBytes, chatReplayBudget);
+              if (!drained) return;
+            }
+
+            if (!trySendImmediate(conn, payload)) {
+              return;
+            }
+            chatState.cursor = msg.chatSeq;
+          }
+
+          if (batch.length < chatReplayBatchSize) {
+            // Entire queried range [afterSeq+1..targetHighWater] has been scanned;
+            // advance past any deleted-message sequence gaps.
+            chatState.cursor = Math.max(chatState.cursor, targetHighWater);
+          }
+
+          batchIndex += 1;
+          if (deps.options?.onChatReplayBatchSent) {
+            await deps.options.onChatReplayBatchSent(conn.matchId, batchIndex);
+          }
+
+          if (chatState.cursor < targetHighWater && batch.length === chatReplayBatchSize) {
+            // Yield between batches so live cricket deliveries are never starved.
+            await sleep(0);
+            continue;
+          }
+        }
+
+        if (!isConnOpen()) return;
+        chatState.replayPendingNotify = false;
+        const latestNow = await getChatHighWaterSeq(deps.pool, conn.matchId);
+        if (!isConnOpen() || chatState.phase !== 'replaying') return;
+
+        if (latestNow !== null && latestNow > chatState.cursor) {
+          targetHighWater = latestNow;
+          continue;
+        }
+
+        if (chatState.replayPendingNotify) {
+          continue;
+        }
+
+        chatState.phase = 'live';
+        notifyChatMatch(conn.matchId);
+        return;
+      }
+    } catch (error) {
+      deps.logger.error(
+        { err: error, connId: conn.id, matchId: conn.matchId, chatCursor: chatState.cursor },
+        'WebSocket chat replay failed',
+      );
+      cleanupConnection(conn);
+      if (conn.socket.readyState === WebSocket.OPEN) {
+        conn.socket.close(1011, 'Chat replay error');
+      }
+    }
+  };
+
+  const runChatDispatch = async (matchId: string): Promise<void> => {
+    const dispatcher = matchDispatchers.get(matchId);
+    if (!dispatcher || dispatcher.chatDispatching || stopped) return;
+
+    // Skip all chat DB work when no chat subscriber is attached to this match.
+    let hasAnyChatSubscriber = false;
+    for (const conn of dispatcher.connections) {
+      if (conn.chat !== null) {
+        hasAnyChatSubscriber = true;
+        break;
+      }
+    }
+    if (!hasAnyChatSubscriber) return;
+
+    dispatcher.chatDispatching = true;
+    try {
+      while (!stopped && dispatcher.connections.size > 0) {
+        dispatcher.chatPendingWakeup = false;
+
+        const highWaterChatSeq = await getChatHighWaterSeq(deps.pool, matchId);
+        if (stopped || highWaterChatSeq === null) break;
+
+        let minLiveChatCursor = Number.POSITIVE_INFINITY;
+        const liveChatConns: WsConnection[] = [];
+
+        for (const conn of dispatcher.connections) {
+          if (!conn.chat || conn.state === 'closed') continue;
+          if (conn.chat.phase === 'replaying') {
+            conn.chat.replayPendingNotify = true;
+          } else if (conn.chat.phase === 'live' && conn.chat.cursor < highWaterChatSeq) {
+            liveChatConns.push(conn);
+            if (conn.chat.cursor < minLiveChatCursor) {
+              minLiveChatCursor = conn.chat.cursor;
+            }
+          }
+        }
+
+        if (liveChatConns.length > 0 && Number.isFinite(minLiveChatCursor)) {
+          let cursor = minLiveChatCursor;
+          while (!stopped && cursor < highWaterChatSeq) {
+            if (!liveChatConns.some((conn) => conn.state !== 'closed')) break;
+            const batch = await readChatMessagesInRange(deps.pool, {
+              matchId,
+              afterSeq: cursor,
+              throughSeq: highWaterChatSeq,
+              limit: chatReplayBatchSize,
+            });
+
+            if (stopped) break;
+
+            for (const msg of batch) {
+              const frame: WsChatMessageFrame = {
+                type: 'chat_message',
+                matchId: msg.matchId,
+                chatSeq: msg.chatSeq,
+                message: msg,
+              };
+              const payload = JSON.stringify(frame);
+
+              for (const conn of liveChatConns) {
+                if (conn.state === 'closed' || !conn.chat || conn.chat.phase !== 'live') continue;
+                if (msg.chatSeq <= conn.chat.cursor) continue;
+                if (trySendImmediate(conn, payload)) {
+                  conn.chat.cursor = msg.chatSeq;
+                }
+              }
+              cursor = msg.chatSeq;
+            }
+
+            if (batch.length < chatReplayBatchSize) {
+              // Advance past any deleted-message trailing gap up to highWaterChatSeq.
+              for (const conn of liveChatConns) {
+                if (conn.state !== 'closed' && conn.chat && conn.chat.phase === 'live') {
+                  conn.chat.cursor = Math.max(conn.chat.cursor, highWaterChatSeq);
+                }
+              }
+              break;
+            }
+          }
+        }
+
+        if (!dispatcher.chatPendingWakeup) {
+          break;
+        }
+      }
+    } catch (error) {
+      deps.logger.error({ err: error, matchId }, 'WebSocket chat dispatch failed');
+    } finally {
+      dispatcher.chatDispatching = false;
+      if (
+        dispatcher.connections.size === 0 &&
+        !dispatcher.dispatching
+      ) {
+        matchDispatchers.delete(matchId);
+      } else if (dispatcher.chatPendingWakeup && !stopped) {
+        void runChatDispatch(matchId);
+      }
+    }
+  };
+
+  const notifyChatMatch = (matchId: string): void => {
+    if (stopped) return;
+    const dispatcher = matchDispatchers.get(matchId);
+    if (!dispatcher || dispatcher.connections.size === 0) return;
+
+    let hasChat = false;
+    for (const conn of dispatcher.connections) {
+      if (conn.chat !== null && conn.state !== 'closed') {
+        hasChat = true;
+        break;
+      }
+    }
+    if (!hasChat) return;
+
+    if (dispatcher.chatDispatching) {
+      dispatcher.chatPendingWakeup = true;
+      return;
+    }
+    void runChatDispatch(matchId);
   };
 
   const notifyMatch = (
@@ -423,6 +669,14 @@ export function createWsHub(deps: {
           return;
         }
 
+        const chatHighWaterSeq = parsed.subscribeChat
+          ? await getChatHighWaterSeq(deps.pool, parsed.matchId)
+          : null;
+        if (stopped || socket.destroyed) {
+          socket.destroy();
+          return;
+        }
+
         wss.handleUpgrade(req, socket, head, (ws) => {
           // Keep an error handler even on connections rejected after upgrade.
           ws.on('error', (err) => {
@@ -450,6 +704,37 @@ export function createWsHub(deps: {
           const initialCursor = parsed.since === null ? highWaterSeq : parsed.since;
           const needsReplay = initialCursor < highWaterSeq;
 
+          let chatState: ChatConnectionState | null = null;
+          let sendChatResetFrame: WsChatResetFrame | null = null;
+          let chatNeedsReplay = false;
+          const resolvedChatHighWater = chatHighWaterSeq ?? 0;
+
+          if (parsed.subscribeChat) {
+            if (parsed.chatSince !== null && parsed.chatSince > resolvedChatHighWater) {
+              // Keep the healthy cricket connection alive; reset chat cursor to live edge.
+              sendChatResetFrame = {
+                type: 'chat_reset',
+                matchId: parsed.matchId,
+                reason: 'CURSOR_AHEAD',
+                latestChatSeq: resolvedChatHighWater,
+              };
+              chatState = {
+                cursor: resolvedChatHighWater,
+                phase: 'live',
+                replayPendingNotify: false,
+              };
+            } else {
+              const initialChatCursor =
+                parsed.chatSince === null ? resolvedChatHighWater : parsed.chatSince;
+              chatNeedsReplay = initialChatCursor < resolvedChatHighWater;
+              chatState = {
+                cursor: initialChatCursor,
+                phase: chatNeedsReplay ? 'replaying' : 'live',
+                replayPendingNotify: false,
+              };
+            }
+          }
+
           const conn: WsConnection = {
             id: nextConnId++,
             matchId: parsed.matchId,
@@ -459,6 +744,7 @@ export function createWsHub(deps: {
             state: needsReplay ? 'replaying' : 'live',
             replayPendingNotify: false,
             pendingPredictionUpdate: null,
+            chat: chatState,
             isAlive: true,
           };
 
@@ -482,12 +768,25 @@ export function createWsHub(deps: {
             ws.close(1008, 'This endpoint only sends match updates');
           });
 
+          if (sendChatResetFrame) {
+            trySendImmediate(conn, JSON.stringify(sendChatResetFrame));
+          }
+
           if (needsReplay) {
             void pumpReplay(conn, highWaterSeq);
           } else {
             // A commit may have landed after the upgrade read and before registration.
             notifyMatch(conn.matchId);
           }
+
+          if (conn.chat) {
+            if (chatNeedsReplay) {
+              void pumpChatReplay(conn, resolvedChatHighWater);
+            } else {
+              notifyChatMatch(conn.matchId);
+            }
+          }
+
         });
       } catch (error) {
         deps.logger.error({ err: error, matchId: parsed.matchId }, 'WebSocket upgrade failed');
@@ -499,6 +798,12 @@ export function createWsHub(deps: {
   const unsubscribeSimulator = deps.simulatorService
     ? deps.simulatorService.onDeliveryCommitted((event) => {
         notifyMatch(event.matchId, event.predictionUpdate);
+      })
+    : undefined;
+
+  const unsubscribeChat = deps.chatService
+    ? deps.chatService.onMessageCommitted((event) => {
+        notifyChatMatch(event.matchId);
       })
     : undefined;
 
@@ -524,6 +829,7 @@ export function createWsHub(deps: {
     for (const [matchId, dispatcher] of matchDispatchers.entries()) {
       if (dispatcher.connections.size > 0) {
         notifyMatch(matchId);
+        notifyChatMatch(matchId);
       }
     }
   }, reconcileIntervalMs);
@@ -540,6 +846,7 @@ export function createWsHub(deps: {
     clearInterval(heartbeatTimer);
     clearInterval(reconcileTimer);
     unsubscribeSimulator?.();
+    unsubscribeChat?.();
 
     if (deps.server) {
       deps.server.off('upgrade', handleUpgrade);
@@ -581,6 +888,7 @@ export function createWsHub(deps: {
   return {
     handleUpgrade,
     notifyMatch,
+    notifyChatMatch,
     stop,
     getStats,
   };

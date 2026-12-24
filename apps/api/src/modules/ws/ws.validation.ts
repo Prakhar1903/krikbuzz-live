@@ -7,6 +7,8 @@ export interface ParsedWsUpgradeQuery {
   /** null means omitted -> start at current live edge (latestSeq). */
   readonly since: number | null;
   readonly subscribePredictions: boolean;
+  readonly subscribeChat: boolean;
+  readonly chatSince: number | null;
 }
 
 const VALID_MATCH_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -57,21 +59,65 @@ export function parseWsUpgradeRequest(req: IncomingMessage): ParsedWsUpgradeQuer
     );
   }
   let subscribePredictions = false;
+  let subscribeChat = false;
   if (updatesValues.length === 1) {
     const rawUpdates = updatesValues[0]!;
-    if (rawUpdates !== 'predictions') {
+    if (rawUpdates.length === 0) {
       throw new AppError(
         400,
         'VALIDATION_ERROR',
-        'Query parameter "updates" must be "predictions".',
+        'Query parameter "updates" cannot be empty.',
       );
     }
-    subscribePredictions = true;
+    const tokens = rawUpdates.split(',');
+    const seen = new Set<string>();
+    for (const token of tokens) {
+      if (
+        token !== 'predictions' &&
+        token !== 'chat'
+      ) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'Query parameter "updates" must contain only "predictions" and/or "chat".',
+        );
+      }
+      if (seen.has(token)) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          `Duplicate subscription "${token}" in "updates" is not allowed.`,
+        );
+      }
+      seen.add(token);
+      if (token === 'predictions') subscribePredictions = true;
+      if (token === 'chat') subscribeChat = true;
+    }
   }
+
+  const chatSinceValues = url.searchParams.getAll('chatSince');
+  if (chatSinceValues.length > 1) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Duplicate query parameter "chatSince" is not allowed.',
+    );
+  }
+  if (chatSinceValues.length === 1 && !subscribeChat) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Query parameter "chatSince" requires "updates=chat".',
+    );
+  }
+  const chatSince =
+    chatSinceValues.length === 0 ? null : parseSinceQueryParam(chatSinceValues[0]);
 
   return {
     matchId,
     since,
     subscribePredictions,
+    subscribeChat,
+    chatSince,
   };
 }
