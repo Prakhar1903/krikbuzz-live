@@ -8,10 +8,24 @@ export function pwaPreloadPlugin(): Plugin {
   let dist = '';
   return {
     name: 'krikbuzz-offline-shell',
-    apply: 'build',
     configResolved(config) {
       root = config.root;
       dist = path.resolve(root, config.build.outDir);
+    },
+    configureServer(server) {
+      // Dev: serve the real worker at /sw.js (with an empty shell cache) so
+      // push subscription works on the Vite dev server too. Without this,
+      // /sw.js falls through to the SPA index and registration hangs/fails.
+      server.middlewares.use((req, res, next) => {
+        if (req.url !== '/sw.js' || req.method !== 'GET') {
+          next();
+          return;
+        }
+        const source = readFileSync(path.join(root, 'sw/sw.js'), 'utf8');
+        res.setHeader('Content-Type', 'text/javascript');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(`const version = 'dev';\nconst files = [];\n${source}`);
+      });
     },
     closeBundle() {
       const source = readFileSync(path.join(root, 'sw/sw.js'), 'utf8');

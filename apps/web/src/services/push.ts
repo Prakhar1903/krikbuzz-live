@@ -13,6 +13,38 @@ export interface PushSupportCheck {
   readonly reason: 'ok' | 'insecure_context' | 'unsupported_browser';
 }
 
+/** Rejects after `ms` so a never-ready service worker cannot hang the UI. */
+export async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Registers `/sw.js` if needed and waits (bounded) for it to become active.
+ * Registration is normally done at app startup in production builds only, so
+ * the enable flow must not assume `navigator.serviceWorker.ready` resolves.
+ */
+export async function ensureServiceWorkerRegistration(
+  timeoutMs = 10_000,
+): Promise<ServiceWorkerRegistration> {
+  const existing = await navigator.serviceWorker.getRegistration();
+  const registration =
+    existing ?? (await navigator.serviceWorker.register('/sw.js', { scope: '/' }));
+  await withTimeout(
+    navigator.serviceWorker.ready,
+    timeoutMs,
+    'The service worker did not become ready. Reload the page and try again.',
+  );
+  return registration;
+}
+
 export function detectPushSupport(): PushSupportCheck {
   if (typeof window === 'undefined') {
     return { supported: false, reason: 'unsupported_browser' };

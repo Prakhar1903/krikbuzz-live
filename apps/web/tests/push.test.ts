@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { detectPushSupport, urlBase64ToUint8Array } from '../src/services/push';
+import { detectPushSupport, urlBase64ToUint8Array, withTimeout } from '../src/services/push';
 import { cleanupDevicePushOnLogout } from '../src/hooks/useWicketPush';
 
 function loadServiceWorker(options: {
@@ -175,5 +175,23 @@ describe('Wicket Web Push frontend & service worker (Session 6.6)', () => {
       expect.objectContaining({ method: 'DELETE' }),
     );
     expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+});
+
+describe('withTimeout (push enable must never hang silently)', () => {
+  it('resolves with the wrapped value when it settles in time', async () => {
+    await expect(withTimeout(Promise.resolve('ready'), 1_000, 'too slow')).resolves.toBe('ready');
+  });
+
+  it('rejects with the given message when the promise never settles', async () => {
+    await expect(
+      withTimeout(new Promise(() => undefined), 20, 'service worker not ready'),
+    ).rejects.toThrow('service worker not ready');
+  });
+
+  it('propagates the original rejection', async () => {
+    await expect(
+      withTimeout(Promise.reject(new Error('boom')), 1_000, 'too slow'),
+    ).rejects.toThrow('boom');
   });
 });

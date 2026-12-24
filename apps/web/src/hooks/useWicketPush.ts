@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   detectPushSupport,
+  ensureServiceWorkerRegistration,
   fetchPushStatus,
   hashPushEndpoint,
   registerPushSubscription,
   revokePushSubscription,
   serializePushSubscription,
   urlBase64ToUint8Array,
+  withTimeout,
 } from '../services/push';
 
 export type WicketPushUiStatus =
@@ -174,7 +176,7 @@ export function useWicketPush({
         return;
       }
 
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await ensureServiceWorkerRegistration();
       const serverStatus = await fetchPushStatus(matchId, token);
       if (!serverStatus.serverEnabled || !serverStatus.vapidPublicKey) {
         setVapidPublicKey(null);
@@ -184,10 +186,14 @@ export function useWicketPush({
 
       let subscription = await registration.pushManager.getSubscription();
       if (!subscription) {
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(serverStatus.vapidPublicKey) as BufferSource,
-        });
+        subscription = await withTimeout(
+          registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(serverStatus.vapidPublicKey) as BufferSource,
+          }),
+          30_000,
+          'The browser push service did not respond. Check your connection and try again.',
+        );
       }
 
       const serialized = serializePushSubscription(subscription);
