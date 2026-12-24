@@ -2,7 +2,7 @@ import pino from 'pino';
 import { createDatabasePool } from '../../apps/api/src/db/pool.js';
 import { DEMO_MATCH_CONFIG } from '../../apps/api/src/modules/cricket/index.js';
 import { createSimulatorService } from '../../apps/api/src/modules/simulator/index.js';
-import { assertBenchmarkDatabase, getBenchmarkDatabaseUrl, round2 } from './common.js';
+import { assertBenchmarkDatabase, getBenchmarkDatabaseUrl, RESET_BENCHMARK_SQL, round2 } from './common.js';
 
 const DELIVERIES_TO_RUN = 3000;
 
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
     // Reset krikbuzz_benchmark to a fresh scheduled demo match so the 3,000-ball
     // write stress test exercises cycle initialization and ~12+ cycle transitions.
     await pool.query(
-      'TRUNCATE TABLE match_runtime_state, balls, match_cycles, matches RESTART IDENTITY',
+      RESET_BENCHMARK_SQL,
     );
     await pool.query(
       `INSERT INTO matches (id, team_a, team_b, match_format, venue, status, last_seq)

@@ -1,5 +1,11 @@
 import type { Pool, PoolClient } from 'pg';
 
+// List dependents explicitly so an unexpected foreign key still fails closed.
+export const RESET_BENCHMARK_SQL = `TRUNCATE TABLE
+  commentary_jobs, match_commentary_state, innings_summaries, predictions,
+  chat_messages, match_chat_state, match_runtime_state, balls, match_cycles, matches
+  RESTART IDENTITY`;
+
 const BENCHMARK_DB_NAME = 'krikbuzz_benchmark';
 const ALLOWED_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -7,7 +13,8 @@ function parseDatabaseLocation(url: string): { readonly name: string; readonly h
   const parsed = new URL(url);
   if (
     !['postgres:', 'postgresql:'].includes(parsed.protocol) ||
-    parsed.searchParams.has('database')
+    parsed.searchParams.has('database') ||
+    parsed.searchParams.getAll('host').some((host) => !host.startsWith('/') && !ALLOWED_LOCAL_HOSTS.has(host))
   ) {
     throw new Error('Expected a PostgreSQL URL with the database specified in the path.');
   }

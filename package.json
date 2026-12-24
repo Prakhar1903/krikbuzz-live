@@ -28,7 +28,9 @@
     "db:seed": "npm run db:seed --workspace=@krikbuzz/api",
     "admin:seed": "npm run admin:seed --workspace=@krikbuzz/api",
     "db:deploy": "npm run db:deploy --workspace=@krikbuzz/api",
-    "simulate:verify": "npm run simulate:verify --workspace=@krikbuzz/api"
+    "simulate:verify": "npm run simulate:verify --workspace=@krikbuzz/api",
+    "benchmark:granite": "npm run benchmark:granite --workspace=@krikbuzz/api --",
+    "benchmark:granite:live": "npm run benchmark:granite --workspace=@krikbuzz/api -- --live --phase=diagnostic"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

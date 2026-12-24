@@ -1,0 +1,84 @@
+# Krikbuzz Live — 20-Minute Technical Walkthrough Guide
+
+**Three-Line Pitch (Under 600 chars):**
+> Krikbuzz Live is a real-time T20 cricket match centre where fans watch ball-by-ball updates, predict over totals, chat, and ask grounded AI questions. It is built with React, TypeScript, Express, raw-SQL PostgreSQL, and `ws` WebSockets using atomic sequence numbers, ordered replay, and a shared AI coordinator for Gemini moderation, commentary, Q&A, and innings recaps. Next, we will add Redis pub/sub for multi-instance WebSocket scaling, offline PWA support, and SVG/3D delivery visualizations.
+
+---
+
+## 1. 20-Minute Walkthrough Structure
+
+1. **Minutes 0–3 — Architecture & Data Model (`ARCHITECTURE.md`, `database/migrations/001..006`)**
+   - Monorepo (`packages/shared`, `apps/api`, `apps/web`) with strict TypeScript and raw parameterized SQL (`pg`).
+   - Single PostgreSQL transaction commits each delivery (`balls`), updates `matches.last_seq`, settles eligible predictions, and enqueues `commentary_jobs` / `innings_summaries` work.
+2. **Minutes 3–7 — Realtime & Ordered Reconnect (`apps/api/src/modules/ws/`, `apps/web/src/hooks/useLiveMatch.ts`)**
+   - `/ws?matchId=demo&since=<seq>` uses a per-socket cursor and `replaying` vs `live` state machine.
+   - Replay drains committed rows up to a fixed high-water mark (`last_seq`), rechecks for concurrent commits, then joins the shared per-match live dispatcher (coalesced post-commit wake-ups + low-frequency reconciliation).
+   - Frontend `liveMatchReducer` tracks `visibleSeq` separately from `contiguousSeq` so an HTTP `/scorecard` snapshot never skips missed deliveries during WebSocket catch-up.
+3. **Minutes 7–11 — Predictions, Concurrency & Leaderboard (`apps/api/src/modules/predictions/`)**
+   - `UNIQUE (match_id, cycle_number, innings, over_number, user_id)` enforces one prediction per fan per over at the database level.
+   - Over-start locking checks both current match state and `SELECT ... FOR UPDATE` / transactional boundaries so predictions cannot slip in after an over begins.
+   - Settlement runs atomically inside the over-completing ball transaction (`10` pts exact bucket, `3` pts adjacent, `0` pts otherwise).
+4. **Minutes 11–16 — Grounded AI, Moderation & Shared Quota (`apps/api/src/modules/ai/`, `commentary/`, `ask/`, `innings-summary/`)**
+   - **Shared `AiCoordinator`:** Enforces `maxTotalConcurrent = 6`, `maxBackgroundConcurrent = 3`, bounded interactive queue, deadline subtraction, and a shared 429/5xx cooldown with half-open single-probe recovery.
+   - **Chat Moderation:** Fail-closed (`422` on abuse, `503` if moderation unavailable) + PostgreSQL rolling 5-per-10s rate limit (`429`).
+   - **Commentary:** Asynchronous batched worker (`batchSize=2`, `maxBatchWaitMs=2800`), factual validation against delivery data, and deterministic fallback so the 2.5s simulator is never blocked.
+   - **Ask the Match:** Gemini classifies into a strict `intent` + `scope` JSON plan; PostgreSQL + server cricket stats compute every number; unsupported/future questions are explicitly refused.
+   - **Innings Summary (G2):** Triggered once per `(match_id, cycle_number, innings)` on innings completion; server selects 3 verified highlights and Gemini picks from constrained editorial plan enums.
+5. **Minutes 16–20 — Frontend Polish, Testing & Scaling Trade-offs**
+   - Mobile-first (`320px`–`1440px`), Dark/Light themes, accessible tabs/live regions, suppressed replay animations.
+   - Verified with unit/integration tests, 50-client scheduled load test (`p99 = 39.49 ms`, `0` missing/dup/OOO), and black-box M1–M6+G2 assessment runner.
+
+---
+
+## 2. 25+ Anticipated Interview Questions & Concise Answers
+
+1. **Why raw `pg` SQL instead of Prisma or TypeORM?**
+   Full control over transactional boundaries, keyset pagination (`seq > $1`), `FOR UPDATE` locking, partial/composite indexes, and zero ORM query-generation overhead.
+2. **How do you guarantee no ball is lost or duplicated on reconnect?**
+   `seq` is allocated atomically in PostgreSQL; the WS hub drains `seq > cursor` up to `highWaterSeq`, rechecks for arrivals before switching to live, and the frontend deduplicates by `seq` while keeping `contiguousSeq` separate from `visibleSeq`.
+3. **Why did you separate `visibleSeq` and `contiguousSeq` in `liveMatchReducer`?**
+   If `/scorecard` returns `seq=65` (with recent balls `54..65`) while the client's contiguous history was at `42`, advancing the WS cursor to `65` would permanently skip `43..53`. Keeping `contiguousSeq=42` lets WS replay `43..65` cleanly.
+4. **What happens if a client is too slow to read WebSocket frames?**
+   The WS hub bounds per-socket `bufferedAmount` and closes slow consumers with code `4008` so one slow client never stalls the shared dispatcher or causes unbounded memory growth.
+5. **What if a client sends a future `since` cursor (e.g., after a DB reset)?**
+   The hub rejects with close code `4009` (`CURSOR_AHEAD_OF_MATCH`), signaling the client to refetch `/scorecard` and reset its cursor.
+6. **How do you prevent race conditions when a fan submits a prediction right as an over starts?**
+   Prediction eligibility is checked inside a transaction against the authoritative match state, and `balls` / `predictions` share the PostgreSQL consistency boundary.
+7. **How is duplicate prediction prevention enforced?**
+   Both application validation and a PostgreSQL `UNIQUE` constraint on `(match_id, cycle_number, innings, over_number, user_id)`.
+8. **Why does the simulator run every 2.5 seconds and how does it recover on restart?**
+   `createSimulatorScheduler` ticks every `2500ms`; `matches.last_seq` preserves ordering. The runtime row stores the cycle ID, snapshot, RNG state and next delivery time.
+9. **How do you prevent AI commentary from slowing down the 2.5s simulator?**
+   The ball transaction only inserts a lightweight `commentary_jobs` row. A separate background worker claims batches with leases, releases the DB connection before calling Gemini, and uses deterministic fallback if Gemini fails or times out.
+10. **How do you stop Gemini from hallucinating cricket stats in Ask the Match?**
+    Gemini never writes raw statistics; it only outputs a structured `{ intent, scope, team, player, ... }` plan validated by Zod. All runs, strike rates, and leaderboards are computed deterministically on the server from PostgreSQL.
+11. **What happens if Gemini returns a 429 or 503 during a live match?**
+    A 429 or three consecutive transient failures trigger a shared per-model cooldown, failing fast for background work (which falls back deterministically) and allowing a single half-open probe after cooldown expiry.
+12. **Why fail-closed (503) on chat moderation instead of fail-open?**
+    The assessment requires blocking abusive chat (`422`). Failing open during an outage would allow unmoderated abuse; failing closed with `503` and preserving the user's draft in the UI protects chat safety.
+13. **How is chat rate limiting implemented?**
+    PostgreSQL-backed rolling window (`5` attempts per `10` seconds per user across matches), returning HTTP `429` with retry guidance.
+14. **Why batch commentary (`batchSize=2`, `maxBatchWaitMs=2800`)?**
+    At 1 ball / 2.5s (`34,560` balls/day), batching 2 deliveries cuts Gemini RPM in half (~12 RPM) when batches fill. Provider latency and retries add to the wait.
+15. **How do you ensure innings summaries (G2) aren't regenerated per viewer?**
+    `innings_summaries` has a unique key on `(match_id, cycle_number, innings)` and a lease-based job state (`pending` -> `ready` / `fallback`), generated once per completed innings.
+16. **Why separate WS `updates` subscriptions (`ball` vs `chat,commentary,predictions,summaries`)?**
+    Contract-only assessment clients connect to `/ws?matchId=demo&since=<seq>` and expect only `type: "ball"` frames. Opt-in `&updates=...` keeps the strict contract clean while powering the full UI over one socket.
+17. **How does authentication work for REST and WebSockets?**
+    Argon2id password hashing, signed Bearer JWTs, and server-side `fan`/`admin` role middleware (`401` unauthenticated, `403` forbidden on `/api/matches/:id/simulate`).
+18. **What happens to `since=0` full replay at 100,000+ balls?**
+    The REST replayer snapshots `last_seq` and streams bounded batches, releasing the DB connection between batches. Normal UI startup uses `/scorecard` + recent balls to avoid downloading full history.
+19. **How would you scale WebSockets horizontally (G1)?**
+    Add Redis pub/sub for post-commit wake-up notifications across API replicas while keeping PostgreSQL as the single source of truth for `seq` and replay, plus leader/advisory locking for the simulator.
+20. **What breaks first at 100,000 concurrent fans?**
+    Per-connection JSON serialization, socket write backpressure, and thundering-herd `since=0` reconnects. Mitigations: share serialized frame buffers per match, shed slow clients (`4008`), and serve `/scorecard` snapshots from cache/read-replicas.
+21. **How did you test WebSocket ordering and latency?**
+    `run-session-54-load.ts` runs 50 concurrent `ws` clients across manual and 2,500ms `--scheduled` runs, asserting `0` missing/duplicate/out-of-order frames and `< 1,000ms` post-commit delivery (`p99 = 39.49 ms` scheduled).
+22. **How do you handle accessibility on live score updates?**
+    ARIA `tablist`/`tabpanel` semantics, keyboard navigation, reduced-motion support, and suppressing `aria-live` announcements during historical replay so screen readers aren't flooded on reconnect.
+23. **How do you prevent XSS in fan chat and AI outputs?**
+    React escapes all rendered text by default (no `dangerouslySetInnerHTML`), and Zod strictly validates input lengths and JSON schemas on the server.
+24. **Why is `VITE_*` not used for `GEMINI_API_KEY`?**
+    API keys must never be bundled into client JS. All Gemini calls happen server-side inside `apps/api`.
+25. **What is the difference between `/api/health` and `/api/readiness`?**
+    `/api/health` returns `{ "status": "ok" }` for liveness checks; `/api/readiness` verifies PostgreSQL connectivity before Railway routes traffic to a new container.

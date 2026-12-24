@@ -3,6 +3,7 @@ dist/
 coverage/
 *.log
 *.tsbuildinfo
+apps/api/.benchmark-output/
 
 .env
 .env.*

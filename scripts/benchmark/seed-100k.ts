@@ -13,7 +13,7 @@ import {
   type MatchState,
 } from '../../apps/api/src/modules/cricket/index.js';
 import { wrapSnapshot } from '../../apps/api/src/modules/simulator/simulator.mapper.js';
-import { assertBenchmarkDatabase, getBenchmarkDatabaseUrl, round2 } from './common.js';
+import { assertBenchmarkDatabase, getBenchmarkDatabaseUrl, RESET_BENCHMARK_SQL, round2 } from './common.js';
 
 const TARGET_BALLS = 100_000;
 const FIXTURE_SEED = 20261221;
@@ -136,7 +136,7 @@ async function main(): Promise<void> {
       await client.query('BEGIN');
 
       await client.query(
-        'TRUNCATE TABLE match_runtime_state, balls, match_cycles, matches RESTART IDENTITY',
+        RESET_BENCHMARK_SQL,
       );
       await client.query(
         `INSERT INTO matches (id, team_a, team_b, match_format, venue, status, last_seq)

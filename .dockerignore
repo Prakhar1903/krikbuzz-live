@@ -33,3 +33,5 @@ docs
 README.md
 tmp
 *.png
+
+!apps/web/public/icons/*.png

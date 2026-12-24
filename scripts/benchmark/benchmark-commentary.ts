@@ -12,7 +12,7 @@ import {
   getPlayer,
   type MatchState,
 } from '../../apps/api/src/modules/cricket/index.js';
-import { assertBenchmarkDatabase, getBenchmarkDatabaseUrl, round2 } from './common.js';
+import { assertBenchmarkDatabase, getBenchmarkDatabaseUrl, RESET_BENCHMARK_SQL, round2 } from './common.js';
 
 const SAMPLE_BALLS = 10_000;
 const SEED = 20261221;
@@ -44,7 +44,7 @@ async function loadAndMeasure(
     await assertBenchmarkDatabase(client);
     await client.query('BEGIN');
     await client.query(
-      'TRUNCATE TABLE match_runtime_state, balls, match_cycles, matches RESTART IDENTITY',
+      RESET_BENCHMARK_SQL,
     );
     await client.query(
       `INSERT INTO matches (id, team_a, team_b, match_format, venue, status, last_seq)
@@ -80,7 +80,7 @@ async function loadAndMeasure(
            is_legal, is_wicket, wicket_type, is_free_hit,
            score_after_runs, score_after_wickets, score_after_legal_balls,
            shot_angle, distance, pitch_x, pitch_y, speed_kmh, length, shot_type,
-           commentary, commentary_status
+           commentary, commentary_status, commentary_seq, commentary_source, commentary_updated_at
          )
          SELECT * FROM UNNEST(
            $1::uuid[], $2::text[], $3::uuid[], $4::bigint[], $5::smallint[], $6::smallint[], $7::smallint[],
@@ -89,7 +89,7 @@ async function loadAndMeasure(
            $18::boolean[], $19::boolean[], $20::text[], $21::boolean[],
            $22::integer[], $23::smallint[], $24::integer[],
            $25::smallint[], $26::smallint[], $27::double precision[], $28::double precision[], $29::double precision[], $30::text[], $31::text[],
-           $32::text[], $33::text[]
+           $32::text[], $33::text[], $34::bigint[], $35::text[], $36::timestamptz[]
          )`,
         batch[0]!.map((_, colIdx) => batch.map((row) => row[colIdx])),
       );
@@ -164,6 +164,9 @@ async function loadAndMeasure(
         tracking?.shotType ?? null,
         commentary,
         withCommentary ? 'ready' : 'pending',
+        withCommentary ? seq : null,
+        withCommentary ? 'ai' : null,
+        withCommentary ? new Date() : null,
       ]);
 
       if (batch.length >= BATCH_SIZE) await flush();

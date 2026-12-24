@@ -16,6 +16,8 @@ RUN npm ci
 # Copy application source files
 COPY packages/shared/src ./packages/shared/src
 COPY apps/api/src ./apps/api/src
+COPY apps/web/sw-preload.ts ./apps/web/sw-preload.ts
+COPY apps/web/sw ./apps/web/sw
 COPY apps/web/index.html ./apps/web/index.html
 COPY apps/web/public ./apps/web/public
 COPY apps/web/src ./apps/web/src
