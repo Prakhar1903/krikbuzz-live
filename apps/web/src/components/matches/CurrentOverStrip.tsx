@@ -6,6 +6,7 @@ import { formatFactualCommentary, getDeliveryMarker, type DeliveryTone } from '.
 export interface CurrentOverStripProps {
   readonly deliveries: readonly PublicBall[];
   readonly playerNamesById: ReadonlyMap<string, string>;
+  readonly inningsFinished?: boolean;
   readonly overNumber: number | null;
   readonly lastAnimatedSeq: number | null;
 }
@@ -24,6 +25,7 @@ export function CurrentOverStrip({
   deliveries,
   playerNamesById,
   overNumber,
+  inningsFinished = false,
   lastAnimatedSeq,
 }: CurrentOverStripProps) {
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
@@ -79,7 +81,7 @@ export function CurrentOverStrip({
   }, [selectedSeq]);
 
   const legalBallsCount = deliveries.filter((d) => d.isLegal).length;
-  const remainingLegalSlots = Math.max(0, 6 - legalBallsCount);
+  const remainingLegalSlots = inningsFinished ? 0 : Math.max(0, 6 - legalBallsCount);
   const overRuns = deliveries.reduce((acc, d) => acc + d.totalRuns, 0);
 
   return (
@@ -136,7 +138,7 @@ export function CurrentOverStrip({
           })}
 
           {Array.from({ length: remainingLegalSlots }).map((_, idx) => (
-            <div key={`slot-${idx}`} role="listitem" className="shrink-0">
+            <div key={`slot-${idx}`} aria-hidden="true" className="shrink-0">
               <span
                 aria-hidden="true"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-white/25 bg-white/[0.03] text-[11px] leading-none text-white/35"

@@ -49,6 +49,7 @@ export interface ApiRequestOptions {
   token?: string | null;
   signal?: AbortSignal;
   timeoutMs?: number;
+  anonymousRead?: (headers: Headers) => void;
   authContext?: 'login' | 'session' | 'public';
 }
 
@@ -154,7 +155,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
-      credentials: 'same-origin',
+      credentials: options.anonymousRead ? 'omit' : 'same-origin',
     });
     // Headers can arrive long before the body. Keep timeout and cancellation active.
     if (
@@ -245,5 +246,6 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     });
   }
 
+  if (!token && method === 'GET' && !response.redirected) options.anonymousRead?.(response.headers);
   return parsed as T;
 }

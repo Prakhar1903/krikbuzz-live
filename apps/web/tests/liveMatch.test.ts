@@ -57,7 +57,7 @@ function makeBall(overrides: Partial<PublicBall> = {}): PublicBall {
       pitchY: 3.5,
       speedKmh: 138,
       length: 'good',
-      shotType: 'drive',
+      shotType: 'straight_drive',
     },
     commentary: null,
     commentaryStatus: 'pending',
@@ -493,4 +493,17 @@ describe('liveMatchReducer and socket helpers', () => {
       code: 'CURSOR_AHEAD_OF_MATCH',
     });
   });
+});
+
+it('resets dependent sequence guards only on an authoritative cursor reset', () => {
+  const previous = liveMatchReducer(initialLiveMatchState, {
+    type: 'APPLY_SCORECARD', scorecard: makeScorecard({ latestSeq: 120 }),
+  });
+  const snapshot = { ...makeScorecard({ latestSeq: 0 }), recentDeliveries: [] };
+  expect(liveMatchReducer(previous, { type: 'APPLY_SCORECARD', scorecard: snapshot })).toBe(previous);
+  const reset = liveMatchReducer(previous, { type: 'RESET_FOR_CURSOR_AHEAD', scorecard: snapshot });
+  expect(reset.cursorEpoch).toBe(previous.cursorEpoch + 1);
+  expect(reset.lastAppliedSeq).toBe(0);
+  expect(reset.feedDeliveries).toEqual([]);
+  expect(reset.lastAnimatedSeq).toBeNull();
 });

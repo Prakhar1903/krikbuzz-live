@@ -7,16 +7,24 @@ import type {
 
 export type WicketType = 'bowled' | 'caught' | 'lbw';
 export type DeliveryLength = 'yorker' | 'full' | 'good' | 'short';
-export type ShotType = 'drive' | 'pull' | 'cut' | 'flick' | 'sweep' | 'loft' | 'defend' | 'leave';
+export type ShotType =
+  | 'defensive'
+  | 'straight_drive'
+  | 'cover_drive'
+  | 'cut'
+  | 'pull'
+  | 'flick'
+  | 'sweep'
+  | 'lofted';
 
 export interface BallTrackingData {
-  readonly shotAngle: number;
-  readonly distance: number;
+  readonly shotAngle: number | null;
+  readonly distance: number | null;
   readonly pitchX: number;
   readonly pitchY: number;
   readonly speedKmh: number;
   readonly length: DeliveryLength;
-  readonly shotType: ShotType;
+  readonly shotType: ShotType | null;
 }
 
 export interface BallScoreSnapshot {
@@ -54,7 +62,48 @@ export interface PublicBall {
   readonly tracking: BallTrackingData | null;
   readonly commentary: string | null;
   readonly commentaryStatus: CommentaryStatus;
+  readonly commentarySource?: 'ai' | 'fallback' | null;
   readonly createdAt: string;
+}
+
+export type CommentarySource = 'ai' | 'fallback';
+
+export interface WsCommentaryUpdatedFrame {
+  readonly type: 'commentary_updated';
+  readonly matchId: string;
+  readonly cycleNumber: number;
+  readonly commentarySeq: number;
+  readonly ballSeq: number;
+  readonly commentary: string;
+  readonly commentaryStatus: 'ready' | 'failed';
+  readonly source: CommentarySource;
+}
+
+export interface WsCommentaryResetFrame {
+  readonly type: 'commentary_reset';
+  readonly matchId: string;
+  readonly reason: 'CURSOR_AHEAD';
+  readonly latestCommentarySeq: number;
+}
+
+export interface CommentaryRecoveryUpdate {
+  readonly matchId: string;
+  readonly cycleNumber: number;
+  readonly commentarySeq: number;
+  readonly ballSeq: number;
+  readonly commentary: string;
+  readonly commentaryStatus: 'ready' | 'failed';
+  readonly source: CommentarySource;
+}
+
+export interface CommentaryRecoveryResponse {
+  readonly matchId: string;
+  readonly latestCommentarySeq: number;
+  readonly updates: readonly CommentaryRecoveryUpdate[];
+  readonly pagination: {
+    readonly hasMore: boolean;
+    readonly nextSince: number;
+  };
 }
 
 export interface WsBallFrame extends PublicBall {
@@ -202,6 +251,7 @@ export interface ScorecardMatchMeta {
 }
 
 export interface ScorecardResponse {
+  readonly latestCommentarySeq?: number;
   readonly match: ScorecardMatchMeta;
   readonly currentInnings: ScorecardInningsView | null;
   readonly completedInnings: readonly CompletedInningsView[];
@@ -212,6 +262,19 @@ export interface ScorecardResponse {
 
 export interface BallsReplayResponse {
   readonly balls: readonly PublicBall[];
+}
+
+export interface CycleBallsPageResponse {
+  readonly matchId: string;
+  readonly cycleId: string;
+  readonly cycleNumber: number;
+  readonly firstSeq: number | null;
+  readonly highWaterSeq: number;
+  readonly balls: readonly PublicBall[];
+  readonly pagination: {
+    readonly hasMore: boolean;
+    readonly nextSince: number;
+  };
 }
 
 export type ConnectionStatus =

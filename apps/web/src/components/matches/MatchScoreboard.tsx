@@ -16,8 +16,10 @@ import {
   formatScore,
 } from '../../utils/scoreFormat';
 import { CurrentOverStrip } from './CurrentOverStrip';
+import { LiveMomentCue } from './LiveMomentCue';
 import { MatchStatus } from './MatchStatus';
 import { TeamFlag } from './TeamDisplay';
+import type { LiveDeliveryMoment } from '../../utils/liveDeliveryMoment';
 
 export interface MatchScoreboardProps {
   readonly match: ScorecardMatchMeta;
@@ -28,6 +30,7 @@ export interface MatchScoreboardProps {
   readonly result: MatchResult | null;
   readonly connectionStatus: ConnectionStatusType;
   readonly lastAnimatedSeq: number | null;
+  readonly moment: LiveDeliveryMoment | null;
   readonly playerNamesById: ReadonlyMap<string, string>;
 }
 
@@ -49,6 +52,7 @@ export function MatchScoreboard({
   result,
   connectionStatus,
   lastAnimatedSeq,
+  moment,
   playerNamesById,
 }: MatchScoreboardProps) {
   const activeInningsNumber = liveOverlay?.innings ?? currentInnings?.inningsNumber ?? null;
@@ -131,6 +135,7 @@ export function MatchScoreboard({
   const ballsRemaining =
     activeLegalBalls !== null ? Math.max(0, 120 - activeLegalBalls) : null;
   const rrr =
+    match.status === 'live' && activeWickets !== 10 &&
     runsRequired !== null && ballsRemaining !== null && ballsRemaining > 0 && runsRequired > 0
       ? Math.round(((runsRequired * 6) / ballsRemaining) * 100) / 100
       : null;
@@ -222,6 +227,15 @@ export function MatchScoreboard({
             'radial-gradient(520px 260px at 14% 48%, rgba(67,139,255,0.16), transparent 72%), radial-gradient(520px 260px at 86% 48%, rgba(244,198,78,0.14), transparent 72%)',
         }}
       />
+
+      {moment && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-[28%] z-20 flex justify-center"
+        >
+          <LiveMomentCue key={moment?.id} moment={moment} stage />
+        </div>
+      )}
 
       <div className="relative z-10 flex flex-col justify-between px-3.5 py-3 sm:px-7 sm:py-5 lg:px-9 lg:py-6">
         {/* Broadcast meta strip */}
@@ -420,6 +434,7 @@ export function MatchScoreboard({
         {overDeliveries.length > 0 && (
           <CurrentOverStrip
             deliveries={overDeliveries}
+            inningsFinished={match.status === 'completed' || activeWickets === 10 || runsRequired === 0}
             playerNamesById={playerNamesById}
             overNumber={currentOverNumber}
             lastAnimatedSeq={lastAnimatedSeq}

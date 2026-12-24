@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ApiError } from '../services/api';
-import { fetchScorecard } from '../services/matches';
+import { fetchCommentaryUpdates, fetchScorecard } from '../services/matches';
 import {
   buildMatchWebSocketUrl,
+  validateCommentaryPage,
   computeReconnectDelayMs,
   parseWsMessage,
 } from '../services/matchSocket';
-import type { PublicBall } from '../types/liveMatch';
 import type { WsChatMessageFrame, WsChatResetFrame } from '../types/chat';
+import type { WsInningsSummaryUpdatedFrame } from '../types/inningsSummary';
+import type { PublicBall } from '../types/liveMatch';
 import type { WsPredictionsUpdatedFrame } from '../types/predictions';
 import { formatFactualCommentary } from '../utils/deliveryFormat';
+import { classifyLiveDelivery } from '../utils/liveDeliveryMoment';
 import {
   initialLiveMatchState,
   liveMatchReducer,
@@ -19,11 +22,14 @@ import {
 export interface UseLiveMatchOptions {
   readonly subscribePredictions?: boolean;
   readonly subscribeChat?: boolean;
-  readonly getChatSince?: () => number | undefined;
+  readonly subscribeCommentary?: boolean;
+  readonly subscribeSummaries?: boolean;
   readonly onChatLiveEdge?: () => void;
+  readonly getChatSince?: () => number | undefined;
   readonly onChatMessage?: (event: WsChatMessageFrame) => void;
   readonly onChatReset?: (event: WsChatResetFrame) => void;
   readonly onPredictionsUpdated?: (event: WsPredictionsUpdatedFrame) => void;
+  readonly onSummaryUpdated?: (event: WsInningsSummaryUpdatedFrame) => void;
   readonly onSynchronized?: (isReconnect: boolean) => void;
 }
 
@@ -32,6 +38,7 @@ export interface UseLiveMatchResult {
   readonly announcement: string;
   readonly recoveryNotice: string | null;
   readonly retry: () => void;
+  readonly retryCommentary: () => void;
 }
 
 export function useLiveMatch(
@@ -40,10 +47,13 @@ export function useLiveMatch(
 ): UseLiveMatchResult {
   const subscribePredictions = Boolean(options.subscribePredictions);
   const subscribeChat = Boolean(options.subscribeChat);
+  const subscribeCommentary = Boolean(options.subscribeCommentary ?? true);
+  const subscribeSummaries = Boolean(options.subscribeSummaries);
   const [state, dispatch] = useReducer(liveMatchReducer, initialLiveMatchState);
   const [announcement, setAnnouncement] = useState('');
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
 
+  // Keep latest callbacks in refs so callback updates never trigger WebSocket reconnects.
   const chatLiveEdgeRef = useRef(options.onChatLiveEdge);
   chatLiveEdgeRef.current = options.onChatLiveEdge;
   const getChatSinceRef = useRef(options.getChatSince);
@@ -54,6 +64,8 @@ export function useLiveMatch(
   onChatResetRef.current = options.onChatReset;
   const onPredictionsUpdatedRef = useRef(options.onPredictionsUpdated);
   onPredictionsUpdatedRef.current = options.onPredictionsUpdated;
+  const onSummaryUpdatedRef = useRef(options.onSummaryUpdated);
+  onSummaryUpdatedRef.current = options.onSummaryUpdated;
   const onSynchronizedRef = useRef(options.onSynchronized);
   onSynchronizedRef.current = options.onSynchronized;
 
@@ -70,6 +82,9 @@ export function useLiveMatch(
   const refreshAbortRef = useRef<AbortController | null>(null);
 
   const lastAppliedSeqRef = useRef(0);
+  const lastCommentarySeqRef = useRef<number | null>(null);
+  const recoveryRef = useRef<AbortController | null>(null);
+  const recoveryTargetRef = useRef(0);
   const scorecardRef = useRef(state.scorecard);
   const retryAttemptRef = useRef(0);
   const refreshInFlightRef = useRef(false);
@@ -108,6 +123,9 @@ export function useLiveMatch(
   }, []);
 
   const closeCurrentSocket = useCallback(() => {
+    recoveryRef.current?.abort();
+    recoveryRef.current = null;
+    recoveryTargetRef.current = 0;
     const ws = socketRef.current;
     socketRef.current = null;
     if (ws) {
@@ -123,9 +141,13 @@ export function useLiveMatch(
 
   const announceDelivery = useCallback((ball: PublicBall, battingTeamName?: string) => {
     const { text } = formatFactualCommentary(ball);
+    const moment = classifyLiveDelivery(ball);
     const teamPrefix = battingTeamName ? `${battingTeamName} ` : '';
+    const deliveryText = moment
+      ? `${moment.kind.toUpperCase()}${moment.annotation ? ` off a ${moment.annotation}` : ''}.`
+      : text;
     setAnnouncement(
-      `Over ${ball.label}. ${text} ${teamPrefix}${ball.scoreAfter.runs} for ${ball.scoreAfter.wickets}.`,
+      `Over ${ball.label}. ${deliveryText} ${teamPrefix}${ball.scoreAfter.runs} for ${ball.scoreAfter.wickets}.`,
     );
   }, []);
 
@@ -160,6 +182,39 @@ export function useLiveMatch(
       }
     },
     [isActiveAttempt, matchId],
+  );
+
+  const recoverCommentaryFrom = useCallback(
+    async (sinceSeq: number, mountId: number, attemptId: number) => {
+      if (!subscribeCommentary || recoveryRef.current) return;
+      const controller = new AbortController();
+      recoveryRef.current = controller;
+      try {
+        let cursor = sinceSeq;
+        while (isActiveAttempt(mountId, attemptId)) {
+          const res = await fetchCommentaryUpdates(matchId, cursor, 100, controller.signal);
+          if (controller.signal.aborted || !isActiveAttempt(mountId, attemptId)) return;
+          const updates = validateCommentaryPage(res, matchId, cursor);
+          // A live frame can arrive while this page is being downloaded.
+          // Only advance past publications we actually received in order.
+          cursor = res.pagination.nextSince;
+          dispatch({ type: 'APPLY_COMMENTARY_BATCH', updates });
+          lastCommentarySeqRef.current = cursor;
+          if (!res.pagination.hasMore && cursor >= recoveryTargetRef.current) {
+            dispatch({ type: 'SET_COMMENTARY_DEGRADED', degraded: false });
+            return;
+          }
+          if (!updates.length) throw new Error('Missing commentary publication');
+        }
+      } catch {
+        if (!controller.signal.aborted && isActiveAttempt(mountId, attemptId)) {
+          dispatch({ type: 'SET_COMMENTARY_DEGRADED', degraded: true });
+        }
+      } finally {
+        if (recoveryRef.current === controller) recoveryRef.current = null;
+      }
+    },
+    [isActiveAttempt, matchId, subscribeCommentary],
   );
 
   const connectWebSocketRef = useRef<
@@ -202,7 +257,7 @@ export function useLiveMatch(
       initAbortRef.current?.abort();
 
       let synchronized = false;
-      let catchupTarget: number | null = isReconnect ? null : sinceSeq;
+      let catchupTarget: number | null = null;
       let recoveredCount = 0;
 
       dispatch({
@@ -211,10 +266,17 @@ export function useLiveMatch(
       });
 
       const chatSince = subscribeChat ? getChatSinceRef.current?.() : undefined;
+      const commentarySince =
+        subscribeCommentary && lastCommentarySeqRef.current !== null
+          ? lastCommentarySeqRef.current
+          : undefined;
       const url = buildMatchWebSocketUrl(matchId, sinceSeq, undefined, {
         subscribePredictions,
         subscribeChat,
+        subscribeCommentary,
+        subscribeSummaries,
         chatSince,
+        commentarySince,
       });
       const ws = new WebSocket(url);
       socketRef.current = ws;
@@ -244,10 +306,8 @@ export function useLiveMatch(
           return;
         }
         if (subscribeChat && chatSince === undefined) chatLiveEdgeRef.current?.();
-        if (!isReconnect) {
-          finishCatchup();
-          return;
-        }
+        // Even the first socket can replay deliveries committed after bootstrap.
+        // Establish a fresh watermark after the handshake on every connection.
 
         // Frames may arrive before the authoritative catch-up target is known.
         const controller = new AbortController();
@@ -284,6 +344,7 @@ export function useLiveMatch(
                 if (!isActiveAttempt(mountId, attemptId)) return;
                 dispatch({ type: 'RESET_FOR_CURSOR_AHEAD', scorecard });
                 lastAppliedSeqRef.current = scorecard.match.latestSeq;
+                lastCommentarySeqRef.current = scorecard.latestCommentarySeq ?? 0;
                 connectWebSocketRef.current(scorecard.match.latestSeq, mountId, attemptId);
               } catch {
                 if (controller.signal.aborted) return;
@@ -302,12 +363,50 @@ export function useLiveMatch(
         }
 
         if (msg.type === 'chat_message') {
-          if (msg.matchId === matchId) onChatMessageRef.current?.(msg);
+          if (msg.matchId === matchId) {
+            onChatMessageRef.current?.(msg);
+          }
           return;
         }
 
         if (msg.type === 'chat_reset') {
-          if (msg.matchId === matchId) onChatResetRef.current?.(msg);
+          if (msg.matchId === matchId) {
+            onChatResetRef.current?.(msg);
+          }
+          return;
+        }
+
+        if (msg.type === 'commentary_updated') {
+          if (msg.matchId === matchId) {
+            const prevCommSeq = lastCommentarySeqRef.current ?? 0;
+            if (msg.commentarySeq <= prevCommSeq) return;
+            if (recoveryRef.current || msg.commentarySeq !== prevCommSeq + 1) {
+              recoveryTargetRef.current = Math.max(recoveryTargetRef.current, msg.commentarySeq);
+              void recoverCommentaryFrom(prevCommSeq, mountId, attemptId);
+              return;
+            }
+            lastCommentarySeqRef.current = Math.max(prevCommSeq, msg.commentarySeq);
+            dispatch({ type: 'APPLY_COMMENTARY_UPDATE', update: msg });
+          }
+          return;
+        }
+
+        if (msg.type === 'commentary_reset') {
+          if (msg.matchId === matchId) {
+            recoveryRef.current?.abort();
+            recoveryRef.current = null;
+            recoveryTargetRef.current = 0;
+            lastCommentarySeqRef.current = msg.latestCommentarySeq;
+            dispatch({ type: 'SET_COMMENTARY_CURSOR', commentarySeq: msg.latestCommentarySeq });
+            void runCoalescedScorecardRefresh(mountId, attemptId);
+          }
+          return;
+        }
+
+        if (msg.type === 'innings_summary_updated') {
+          if (msg.matchId === matchId) {
+            onSummaryUpdatedRef.current?.(msg);
+          }
           return;
         }
 
@@ -364,10 +463,13 @@ export function useLiveMatch(
       closeCurrentSocket,
       isActiveAttempt,
       matchId,
-      subscribeChat,
+      recoverCommentaryFrom,
       runCoalescedScorecardRefresh,
       scheduleReconnect,
       showRecoveryNotice,
+      subscribeChat,
+      subscribeCommentary,
+      subscribePredictions,
     ],
   );
 
@@ -385,8 +487,11 @@ export function useLiveMatch(
       try {
         const scorecard = await fetchScorecard(matchId, controller.signal);
         if (!isActiveAttempt(mountId, attemptId)) return;
-
         dispatch({ type: 'APPLY_SCORECARD', scorecard });
+        if (subscribeCommentary) {
+          lastCommentarySeqRef.current = scorecard.latestCommentarySeq ?? 0;
+          dispatch({ type: 'SET_COMMENTARY_CURSOR', commentarySeq: lastCommentarySeqRef.current });
+        }
         scorecardRef.current = scorecard;
         lastAppliedSeqRef.current = scorecard.match.latestSeq;
 
@@ -414,7 +519,7 @@ export function useLiveMatch(
         });
       }
     },
-    [connectWebSocket, isActiveAttempt, matchId],
+    [connectWebSocket, isActiveAttempt, matchId, subscribeCommentary],
   );
 
   const startFreshAttempt = useCallback(() => {
@@ -437,6 +542,12 @@ export function useLiveMatch(
   const retry = useCallback(() => {
     startFreshAttempt();
   }, [startFreshAttempt]);
+
+  const retryCommentary = useCallback(() => {
+    if (!mountedRef.current) return;
+    const since = lastCommentarySeqRef.current ?? 0;
+    void recoverCommentaryFrom(since, mountIdRef.current, attemptIdRef.current);
+  }, [recoverCommentaryFrom]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -495,5 +606,6 @@ export function useLiveMatch(
     announcement,
     recoveryNotice,
     retry,
+    retryCommentary,
   };
 }

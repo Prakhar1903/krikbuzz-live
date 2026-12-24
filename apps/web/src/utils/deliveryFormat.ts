@@ -133,7 +133,11 @@ export function formatFactualCommentary(ball: PublicBall): {
   readonly isAiGenerated: boolean;
 } {
   if (ball.commentaryStatus === 'ready' && ball.commentary && ball.commentary.trim().length > 0) {
-    return { text: ball.commentary.trim(), isAiGenerated: true };
+    return { text: ball.commentary.trim(), isAiGenerated: ball.commentarySource !== 'fallback' };
+  }
+
+  if (ball.commentaryStatus === 'failed' && ball.commentary && ball.commentary.trim().length > 0) {
+    return { text: ball.commentary.trim(), isAiGenerated: false };
   }
 
   if (ball.isWicket) {
@@ -202,12 +206,14 @@ export function buildCompletedOverSummaryMap(
   deliveriesOldestFirst: readonly PublicBall[],
   isFirstBallOfInningsIncluded: boolean,
 ): Map<number, OverSummaryInfo> {
-  // Keyed by the seq of the last ball in each complete over (for the current innings).
+  // Keyed by the seq of the last ball in each complete over.
   const result = new Map<number, OverSummaryInfo>();
   if (deliveriesOldestFirst.length === 0) return result;
 
+  const seqSet = new Set<number>();
   const byOver = new Map<string, PublicBall[]>();
   for (const ball of deliveriesOldestFirst) {
+    seqSet.add(ball.seq);
     const key = `${ball.cycleId}:${ball.innings}:${ball.over}`;
     const list = byOver.get(key);
     if (list) {
@@ -217,17 +223,31 @@ export function buildCompletedOverSummaryMap(
     }
   }
 
-  for (const balls of byOver.values()) {
+  for (const rawBalls of byOver.values()) {
+    const balls = [...rawBalls].sort((a, b) => a.seq - b.seq);
     const legalCount = balls.filter((b) => b.isLegal).length;
     if (legalCount !== 6) continue;
 
-    // An over is only provably complete if we have all 6 legal balls AND either
-    // its first delivery is the first ball of the innings/over (ball === 1) or
-    // we also have the preceding over's final delivery in our feed.
+    // Verify contiguous sequence numbers within the over (no missing deliveries).
+    let contiguous = true;
+    for (let i = 1; i < balls.length; i += 1) {
+      if (balls[i]!.seq !== balls[i - 1]!.seq + 1) {
+        contiguous = false;
+        break;
+      }
+    }
+    if (!contiguous) continue;
+
     const first = balls[0]!;
     const last = balls[balls.length - 1]!;
-    const startsAtBallOne = first.ball === 1 && (first.over === 0 ? isFirstBallOfInningsIncluded || first.seq >= 1 : true);
-    if (!startsAtBallOne) continue;
+    // An over is only provably complete if we have its first ball (ball === 1) AND
+    // either it's the very start of the innings/match or the immediately preceding
+    // delivery (first.seq - 1) is also in our loaded history (preventing missed leading extras).
+    const hasPrecedingBoundary =
+      (first.over === 0 && isFirstBallOfInningsIncluded &&
+        (first.seq === 1 || first.scoreAfter.runs === first.totalRuns)) ||
+      seqSet.has(first.seq - 1);
+    if (first.ball !== 1 || !hasPrecedingBoundary) continue;
 
     const totalRuns = balls.reduce((acc, b) => acc + b.totalRuns, 0);
     const wickets = balls.reduce((acc, b) => acc + (b.isWicket ? 1 : 0), 0);

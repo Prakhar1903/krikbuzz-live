@@ -192,6 +192,48 @@
   }
 }
 
+@keyframes wagon-ray-draw {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.35;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wagon-new-ray {
+    stroke-dasharray: 1;
+    animation: wagon-ray-draw 420ms ease-out both;
+  }
+
+  .pitch-new-ball {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: pitch-ball-pulse 480ms ease-out both;
+  }
+}
+
+@keyframes pitch-ball-pulse {
+  from {
+    transform: scale(0.7);
+    opacity: 0.95;
+  }
+  to {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wagon-new-ray,
+  .pitch-new-ball {
+    animation: none !important;
+  }
+}
+
 .animate-page-enter {
   opacity: 1;
 }
@@ -308,6 +350,167 @@
   }
 }
 
+.kb-live-moment {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  overflow: hidden;
+  border: 1px solid var(--moment-accent);
+  border-radius: 999px;
+  background:
+    linear-gradient(110deg, color-mix(in srgb, var(--moment-accent) 18%, #071124), #071124 62%),
+    #071124;
+  padding: 3px 12px;
+  color: #fff;
+  box-shadow: 0 5px 18px rgb(1 8 20 / 38%), inset 0 0 0 1px rgb(255 255 255 / 5%);
+}
+
+.kb-live-moment--four {
+  --moment-accent: #38bdf8;
+}
+
+.kb-live-moment--six {
+  --moment-accent: #c084fc;
+}
+
+.kb-live-moment--wicket {
+  --moment-accent: #fb7185;
+}
+
+.kb-live-moment::after {
+  position: absolute;
+  z-index: -1;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--moment-accent), transparent);
+  content: '';
+}
+
+.kb-live-moment__mark {
+  flex: none;
+  color: var(--moment-accent);
+}
+
+.kb-live-moment__label {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.1em;
+}
+
+.kb-live-moment__annotation {
+  border-left: 1px solid rgb(255 255 255 / 22%);
+  padding-left: 7px;
+  color: #cbd5e1;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.kb-live-moment--compact {
+  min-height: 22px;
+  flex: none;
+  gap: 0;
+  padding: 2px 6px;
+  box-shadow: none;
+}
+
+.kb-live-moment--stage {
+  min-height: 30px;
+  gap: 5px;
+  padding: 2px 8px;
+}
+
+.kb-live-moment--stage .kb-live-moment__label {
+  font-size: 17px;
+}
+
+.kb-live-moment--compact .kb-live-moment__label {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.kb-live-moment--compact .kb-live-moment__annotation {
+  padding-left: 4px;
+  font-size: 7px;
+}
+
+.kb-live-moment--compact::after {
+  right: 5px;
+  left: 5px;
+}
+
+@media (max-width: 639px) {
+  .kb-live-moment--stage {
+    min-height: 22px;
+    gap: 2px;
+    padding: 1px 3px;
+  }
+  .kb-live-moment--stage .kb-live-moment__mark {
+    width: 16px;
+    height: 15px;
+  }
+  .kb-live-moment--stage .kb-live-moment__label {
+    font-size: 13px;
+  }
+  .kb-live-moment--stage .kb-live-moment__annotation {
+    padding-left: 3px;
+    font-size: 7px;
+  }
+}
+
+@keyframes kbMomentEnter {
+  0% {
+    opacity: 0.78;
+    transform: translateY(3px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes kbBoundarySweep {
+  0% {
+    transform: scaleX(0.2);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes kbSixArc {
+  0% {
+    opacity: 0.55;
+    transform: translateY(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes kbWicketSplit {
+  0% {
+    transform: translateX(0);
+  }
+  45% {
+    transform: translateX(-1px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
 .kb-delivery-latest {
   box-shadow:
     0 0 0 2px #081632,
@@ -383,6 +586,18 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .kb-live-moment {
+    animation: kbMomentEnter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .kb-live-moment--four::after {
+    animation: kbBoundarySweep 760ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .kb-live-moment--six .kb-live-moment__mark {
+    animation: kbSixArc 650ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .kb-live-moment--wicket .kb-live-moment__mark {
+    animation: kbWicketSplit 240ms ease-out;
+  }
   .kb-score-pop {
     animation: kbScorePop 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }

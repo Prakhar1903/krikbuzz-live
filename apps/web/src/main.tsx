@@ -19,3 +19,15 @@ createRoot(rootElement).render(
     <App />
   </StrictMode>,
 );
+
+// Register the versioned, root-scoped service worker for production builds
+// only. Ordinary Vite development keeps a clean,
+// non-intercepting flow so nothing persistent shadows the dev server.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // Worker registration is progressive: offline support degrades
+      // gracefully to the network when it is unavailable.
+    });
+  });
+}

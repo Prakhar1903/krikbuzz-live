@@ -70,7 +70,7 @@ export function InningsInsights({
             Innings insights
           </h2>
           <span className="text-[12px] font-medium text-[var(--text-muted)] tabular-nums">
-            {totalFours + totalSixes} boundaries
+            {totalFours + totalSixes} {totalFours + totalSixes === 1 ? 'boundary' : 'boundaries'}
           </span>
         </div>
 

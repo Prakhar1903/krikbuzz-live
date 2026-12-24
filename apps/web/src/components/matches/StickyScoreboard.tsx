@@ -3,6 +3,8 @@ import type { MatchStatus } from '@krikbuzz/shared';
 import type { ConnectionStatus as ConnectionStatusType } from '../../types/liveMatch';
 import { getTeamAbbreviation } from '../../utils/format';
 import { formatRate } from '../../utils/scoreFormat';
+import { LiveMomentCue } from './LiveMomentCue';
+import type { LiveDeliveryMoment } from '../../utils/liveDeliveryMoment';
 
 export interface StickyScoreboardProps {
   readonly visible: boolean;
@@ -14,6 +16,7 @@ export interface StickyScoreboardProps {
   readonly overs: string | null;
   readonly currentRunRate: number | null;
   readonly situationText: string;
+  readonly moment: LiveDeliveryMoment | null;
   readonly onReturnToTop: () => void;
 }
 
@@ -27,6 +30,7 @@ export function StickyScoreboard({
   overs,
   currentRunRate,
   situationText,
+  moment,
   onReturnToTop,
 }: StickyScoreboardProps) {
   if (!visible) return null;
@@ -47,7 +51,7 @@ export function StickyScoreboard({
     <div
       role="region"
       aria-label="Sticky match summary"
-      className="kb-sticky-enter fixed inset-x-0 top-[var(--header-height)] z-30 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md shadow-[var(--shadow-sm)]"
+      className="kb-sticky-enter fixed inset-x-0 top-[var(--header-height)] z-30 border-b border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sm)]"
     >
       <div className="container-shell flex items-center justify-between gap-3 py-2">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
@@ -71,6 +75,8 @@ export function StickyScoreboard({
               </span>
             ) : null}
           </span>
+
+          <LiveMomentCue key={moment?.id} moment={moment} compact />
 
           <span className="hidden truncate text-[13px] font-medium text-[var(--text-secondary)] sm:inline">
             {situationText}

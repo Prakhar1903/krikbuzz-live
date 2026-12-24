@@ -13,12 +13,14 @@ import { computeRunRate, formatRate } from '../../utils/scoreFormat';
 import { TeamFlag } from './TeamDisplay';
 
 export interface FullScorecardProps {
+  readonly initialInnings?: 1 | 2 | null;
   readonly currentInnings: ScorecardInningsView | null;
   readonly completedInnings: readonly CompletedInningsView[];
   readonly result: MatchResult | null;
   readonly teamA: string;
   readonly teamB: string;
   readonly playerNamesById?: ReadonlyMap<string, string>;
+  readonly onViewInningsRecap?: (innings: 1 | 2) => void;
 }
 
 interface NormalizedInningsTab {
@@ -41,12 +43,14 @@ interface NormalizedInningsTab {
 }
 
 export function FullScorecard({
+  initialInnings = null,
   currentInnings,
   completedInnings,
   result,
   teamA,
   teamB,
   playerNamesById,
+  onViewInningsRecap,
 }: FullScorecardProps) {
   const inningsTabs = useMemo<NormalizedInningsTab[]>(() => {
     const byNum = new Map<1 | 2, NormalizedInningsTab>();
@@ -71,7 +75,7 @@ export function FullScorecard({
     return Array.from(byNum.values()).sort((a, b) => a.inningsNumber - b.inningsNumber);
   }, [completedInnings, currentInnings]);
 
-  const [selectedInnings, setSelectedInnings] = useState<1 | 2 | null>(null);
+  const [selectedInnings, setSelectedInnings] = useState<1 | 2 | null>(initialInnings);
 
   // Preserve the user's selected innings across refreshes; only reset if the
   // selected innings is no longer available (e.g., new match cycle).
@@ -152,9 +156,21 @@ export function FullScorecard({
               </span>
               <span className="text-[12px] opacity-80">({inn.overs})</span>
             </button>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+
+        {active.isCompleted && onViewInningsRecap && (
+          <div className="mb-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => onViewInningsRecap(active.inningsNumber)}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-semibold text-[var(--primary)] hover:bg-[var(--primary-soft)]"
+            >
+              <span>View innings recap</span>
+            </button>
+          </div>
+        )}
 
       {/* Batting table */}
       <section aria-labelledby="batting-card-heading" className="surface-card overflow-hidden">

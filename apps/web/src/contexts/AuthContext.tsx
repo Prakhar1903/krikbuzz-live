@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { PublicUser } from '@krikbuzz/shared';
+import { cleanupDevicePushOnLogout } from '../hooks/useWicketPush';
 import { ApiError } from '../services/api';
 import {
   getMeRequest,
@@ -166,6 +167,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    const activeToken = tokenRef.current;
+    void cleanupDevicePushOnLogout('demo', activeToken);
     requestSeqRef.current += 1;
     abortRef.current?.abort();
     writeStoredToken(null);
