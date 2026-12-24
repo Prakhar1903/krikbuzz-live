@@ -15,6 +15,11 @@ import { createAuthRateLimiter } from './middleware/rate-limit.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import {
+  createChatRouter,
+  createConfiguredChatService,
+  type ChatService,
+} from './modules/chat/index.js';
+import {
   createLeaderboardRouter,
   createLeaderboardService,
   type LeaderboardService,
@@ -45,6 +50,7 @@ export interface CreateAppDependencies {
   simulatorScheduler?: SimulatorScheduler;
   predictionsService?: PredictionsService;
   leaderboardService?: LeaderboardService;
+  chatService?: ChatService;
   replayBatchSize?: number;
   onReplayBatchSent?: (batchIndex: number) => void | Promise<void>;
 }
@@ -71,6 +77,7 @@ export function createApp({
   simulatorScheduler,
   predictionsService,
   leaderboardService,
+  chatService,
   replayBatchSize,
   onReplayBatchSent,
 }: CreateAppDependencies): Express {
@@ -133,6 +140,7 @@ export function createApp({
       },
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
+      exposedHeaders: ['Retry-After'],
       credentials: true,
     }),
   );
@@ -169,6 +177,13 @@ export function createApp({
   );
   const predService = predictionsService ?? createPredictionsService(pool);
   const lbService = leaderboardService ?? createLeaderboardService(pool);
+  const resolvedChatService =
+    chatService ??
+    createConfiguredChatService({
+      config,
+      pool,
+      logger: appLogger,
+    });
 
   app.use(
     '/api/auth',
@@ -196,6 +211,15 @@ export function createApp({
     '/api/matches/:id/leaderboard',
     createLeaderboardRouter({
       leaderboardService: lbService,
+      optionalAuthenticate,
+    }),
+  );
+
+  app.use(
+    '/api/matches/:id/chat',
+    createChatRouter({
+      chatService: resolvedChatService,
+      authenticate,
       optionalAuthenticate,
     }),
   );

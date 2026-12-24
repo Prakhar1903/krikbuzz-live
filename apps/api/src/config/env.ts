@@ -41,6 +41,22 @@ const booleanFlagSchema = z
   .default('false')
   .transform((value) => value === 'true');
 
+export const moderationEnvSchema = z.object({
+  AI_PROVIDER: z.enum(['gemini', 'disabled']).default('gemini'),
+  GEMINI_API_KEY: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  AI_MODERATION_MODEL: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,63}$/i, 'Invalid Gemini model identifier.')
+    .default('gemini-3.5-flash-lite'),
+  AI_MODERATION_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(8000),
+  AI_MODERATION_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(5),
+});
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -68,9 +84,11 @@ const envSchema = z.object({
   SIMULATOR_MATCH_ID: z.string().trim().min(1).default('demo'),
   SIMULATOR_SEED: z.coerce.number().int().min(0).max(4294967295).default(20261221),
   SIMULATOR_RECOVERY_POLICY: z.enum(['fail', 'abort_and_restart']).default('fail'),
+  ...moderationEnvSchema.shape,
 });
 
 export type SimulatorRecoveryPolicy = 'fail' | 'abort_and_restart';
+export type AiProviderConfig = 'gemini' | 'disabled';
 
 export interface AppConfig {
   nodeEnv: 'development' | 'test' | 'production';
@@ -90,6 +108,11 @@ export interface AppConfig {
   simulatorMatchId: string;
   simulatorSeed: number;
   simulatorRecoveryPolicy: SimulatorRecoveryPolicy;
+  aiProvider: AiProviderConfig;
+  geminiApiKey?: string;
+  aiModerationModel: string;
+  aiModerationTimeoutMs: number;
+  aiModerationMaxConcurrency: number;
 }
 
 export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -124,6 +147,11 @@ export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfi
     simulatorMatchId: data.SIMULATOR_MATCH_ID,
     simulatorSeed: data.SIMULATOR_SEED,
     simulatorRecoveryPolicy: data.SIMULATOR_RECOVERY_POLICY,
+    aiProvider: data.AI_PROVIDER,
+    geminiApiKey: data.GEMINI_API_KEY,
+    aiModerationModel: data.AI_MODERATION_MODEL,
+    aiModerationTimeoutMs: data.AI_MODERATION_TIMEOUT_MS,
+    aiModerationMaxConcurrency: data.AI_MODERATION_MAX_CONCURRENCY,
   };
 }
 

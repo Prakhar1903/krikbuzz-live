@@ -56,6 +56,11 @@ export function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     simulatorMatchId: 'demo',
     simulatorSeed: 20261221,
     simulatorRecoveryPolicy: 'fail',
+    aiProvider: 'gemini',
+    geminiApiKey: undefined,
+    aiModerationModel: 'gemini-3.5-flash-lite',
+    aiModerationTimeoutMs: 8000,
+    aiModerationMaxConcurrency: 5,
     ...overrides,
   };
 }
@@ -80,7 +85,7 @@ export async function prepareTestDatabase(pool: Pool): Promise<void> {
     // Check the exact connection used for the reset, before modifying any data.
     await verifyTestDatabase(client);
     await client.query(
-      'TRUNCATE TABLE predictions, balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
+      'TRUNCATE TABLE chat_messages, match_chat_state, chat_rate_limit_state, predictions, balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
     );
   } finally {
     client.release();

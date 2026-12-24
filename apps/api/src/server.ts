@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { loadAppConfig } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { createDatabasePool } from './db/pool.js';
+import { createConfiguredChatService } from './modules/chat/index.js';
 import { createSimulatorScheduler } from './modules/simulator/simulator.scheduler.js';
 import { createSimulatorService } from './modules/simulator/simulator.service.js';
 import { createWsHub } from './modules/ws/index.js';
@@ -26,11 +27,18 @@ const simulatorScheduler = createSimulatorScheduler({
   enabled: config.simulatorEnabled,
 });
 
+const chatService = createConfiguredChatService({
+  config,
+  pool,
+  logger,
+});
+
 const app = createApp({
   config,
   pool,
   logger,
   simulatorService,
+  chatService,
   simulatorScheduler,
 });
 
