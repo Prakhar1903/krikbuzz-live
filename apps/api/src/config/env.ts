@@ -47,6 +47,9 @@ const booleanDefaultTrueSchema = z
   .transform((value) => value === 'true');
 
 export const moderationEnvSchema = z.object({
+  GEMINI_DAILY_REQUEST_LIMIT: z.coerce.number().int().min(0).default(400),
+  GEMINI_MODERATION_RESERVE: z.coerce.number().int().min(0).default(100),
+  GEMINI_LIFETIME_REQUEST_LIMIT: z.coerce.number().int().min(0).optional(),
   AI_PROVIDER: z.enum(['gemini', 'disabled']).default('gemini'),
   GEMINI_API_KEY: z
     .string()
@@ -186,6 +189,9 @@ export interface AppConfig {
   simulatorMatchId: string;
   simulatorSeed: number;
   simulatorRecoveryPolicy: SimulatorRecoveryPolicy;
+  geminiDailyRequestLimit?: number;
+  geminiModerationReserve?: number;
+  geminiLifetimeRequestLimit?: number;
   aiProvider: AiProviderConfig;
   geminiApiKey?: string;
   aiModerationModel: string;
@@ -262,6 +268,9 @@ export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfi
     simulatorMatchId: data.SIMULATOR_MATCH_ID,
     simulatorSeed: data.SIMULATOR_SEED,
     simulatorRecoveryPolicy: data.SIMULATOR_RECOVERY_POLICY,
+    geminiDailyRequestLimit: data.GEMINI_DAILY_REQUEST_LIMIT,
+    geminiModerationReserve: data.GEMINI_MODERATION_RESERVE,
+    geminiLifetimeRequestLimit: data.GEMINI_LIFETIME_REQUEST_LIMIT,
     aiProvider: data.AI_PROVIDER,
     geminiApiKey: data.GEMINI_API_KEY,
     aiModerationModel: data.AI_MODERATION_MODEL,

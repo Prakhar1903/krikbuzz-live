@@ -14,6 +14,7 @@ export interface AiCoordinatorOptions {
   readonly failureThreshold?: number;
   readonly defaultCooldownMs?: number;
   readonly maxCooldownMs?: number;
+  readonly reserveRequest?: (workload: AiWorkload) => Promise<boolean>;
   readonly now?: () => number;
 }
 
@@ -221,6 +222,9 @@ export function createAiCoordinator(options: AiCoordinatorOptions = {}): AiCoord
 
           // Recheck after waiting. A queued request must respect a new cooldown.
           if (circuit.until > now() || (!isProbe && circuit.until > 0)) return blocked();
+          if (options.reserveRequest && !await options.reserveRequest(workload)) {
+            return { ok: false, reason: 'rate_limited', retryAfterMs: 60_000, durationMs: now() - startedAt };
+          }
           totalRequests += 1;
           requestsByWorkload[workload] += 1;
           const adjustedRequest: StructuredGenerationRequest =

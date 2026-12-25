@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { loadAppConfig } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { createDatabasePool } from './db/pool.js';
+import { createGeminiBudget } from './modules/ai/gemini.budget.js';
 import { createAiCoordinator } from './modules/ai/index.js';
 import { createConfiguredChatService } from './modules/chat/index.js';
 import { createConfiguredCommentaryWorker } from './modules/commentary/index.js';
@@ -33,7 +34,13 @@ const simulatorScheduler = createSimulatorScheduler({
   enabled: config.simulatorEnabled,
 });
 
-const sharedAiCoordinator = createAiCoordinator();
+const sharedAiCoordinator = createAiCoordinator({
+  reserveRequest: config.geminiApiKey ? createGeminiBudget(pool, {
+    dailyLimit: config.geminiDailyRequestLimit ?? 400,
+    moderationReserve: config.geminiModerationReserve ?? 100,
+    lifetimeLimit: config.geminiLifetimeRequestLimit,
+  }) : undefined,
+});
 
 const chatService = createConfiguredChatService({
   config,
