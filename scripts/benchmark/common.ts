@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 
 // List dependents explicitly so an unexpected foreign key still fails closed.
 export const RESET_BENCHMARK_SQL = `TRUNCATE TABLE
-  commentary_jobs, match_commentary_state, innings_summaries, predictions,
+  push_outbox_jobs, push_subscriptions, commentary_jobs, match_commentary_state, innings_summaries, predictions,
   chat_messages, match_chat_state, match_runtime_state, balls, match_cycles, matches
   RESTART IDENTITY`;
 
@@ -45,12 +45,13 @@ export function getBenchmarkDatabaseUrl(env: NodeJS.ProcessEnv = process.env): s
 
 export async function assertBenchmarkDatabase(
   client: Pick<Pool, 'query'> | Pick<PoolClient, 'query'>,
+  expected: typeof BENCHMARK_DB_NAME | 'rehearsal_source_test' = BENCHMARK_DB_NAME,
 ): Promise<void> {
   const res = await client.query<{ name: string }>('SELECT current_database() AS name');
   const actual = res.rows[0]?.name;
-  if (actual !== BENCHMARK_DB_NAME) {
+  if (actual !== expected) {
     throw new Error(
-      `Refusing to run benchmark against "${actual ?? 'unknown'}"; expected "${BENCHMARK_DB_NAME}".`,
+      `Refusing to run benchmark against "${actual ?? 'unknown'}"; expected "${expected}".`,
     );
   }
 }

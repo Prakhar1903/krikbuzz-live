@@ -1,13 +1,31 @@
 # Krikbuzz Live — 20-Minute Technical Walkthrough Guide
 
-**Three-Line Pitch (Under 600 chars):**
-> Krikbuzz Live is a real-time T20 cricket match centre where fans watch ball-by-ball updates, predict over totals, chat, and ask grounded AI questions. It is built with React, TypeScript, Express, raw-SQL PostgreSQL, and `ws` WebSockets using atomic sequence numbers, ordered replay, and a shared AI coordinator for Gemini moderation, commentary, Q&A, and innings recaps. Next, we will add Redis pub/sub for multi-instance WebSocket scaling, offline PWA support, and SVG/3D delivery visualizations.
+> Krikbuzz Live is a mobile-first T20 match centre with ball-by-ball scores, ordered reconnect replay, over predictions, a leaderboard, fan chat, and questions grounded in match data. React and Express use PostgreSQL for match state and WebSockets for delivery. The simulator drives an always-live demo, with analytics and an offline scorecard.
+
+## Release evidence and submission checklist
+
+**Checked 25 December 2026.** The public link is [Krikbuzz Live](https://krikbuzz-api-production.up.railway.app). GitHub reports a successful Railway deployment for `917cf88`. The working-tree release fixes still need an approved release before they are part of the public build.
+
+| Scope | Evidence |
+| --- | --- |
+| Local regression | 382 API and 213 web tests passed. Typecheck, lint, and production builds passed. |
+| Local simulation | 100 matches and 23,264 deliveries completed with zero failed invariants. |
+| Local 50-client contract test | 1,000/1,000 frames, zero missing, duplicate, or out-of-order, and zero unexpected frame types. Post-commit delivery was 18.01 ms p95 and 19.44 ms max. Ordered reconnect took 14.27 ms, measured separately. Longest gap between scheduled deliveries was 2.57 s. |
+| Local browser | Chromium at 320 px and 1440 px. Checked keyboard tab navigation and accessible names, loading and online error/retry, empty leaderboard, saved scorecard, and reconnect with two recovered deliveries. |
+| Local database restore | The 100k fixture restored in sequence, and the first new ball was 100001. See the [cutover checklist](railway-render-cutover.md) for disk and timing measurements. |
+| Public read-only smoke | Health, readiness, match listing, predictions, leaderboard, chat history, manifest, and service worker returned HTTP 200. REST recovered 105261–105262. A single public WebSocket delivered those two balls followed by live balls 105263–105264 in order. |
+| Public limits | The wicket push endpoint reported that push was disabled. Installation and notification delivery on a real device are unverified. This public smoke sent no messages, predictions, credentials or AI requests and did not run a 50-client test. |
+
+- [ ] Run the approved Railway-to-Render preflight. Verify TLS, transfer/restore time, target storage headroom, and database expiry after 31 January.
+- [ ] Move PostgreSQL using the runbook, release the approved local changes, and verify the same Railway URL and sequence continuity. Switch Railway to Free separately and observe simulator cadence without viewers.
+- [ ] Verify auth/roles, prediction settlement, chat moderation and rate limits, mobile browser behavior, and the 50-client delivery and reconnect check on the final public build. Record the exact revision, date and results here.
+- [ ] Record live limitations accurately. Gemini was verified previously in a capped smoke test. The local suite uses mocked providers, and continuous real LLM commentary for every ball remains unverified on the free budget. Redis scaling is optional and remains unimplemented.
 
 ---
 
 ## 1. 20-Minute Walkthrough Structure
 
-1. **Minutes 0–3 — Architecture & Data Model (`ARCHITECTURE.md`, `database/migrations/001..006`)**
+1. **Minutes 0–3 — Architecture & Data Model (`ARCHITECTURE.md`, `database/migrations/001..009`)**
    - Monorepo (`packages/shared`, `apps/api`, `apps/web`) with strict TypeScript and raw parameterized SQL (`pg`).
    - Single PostgreSQL transaction commits each delivery (`balls`), updates `matches.last_seq`, settles eligible predictions, and enqueues `commentary_jobs` / `innings_summaries` work.
 2. **Minutes 3–7 — Realtime & Ordered Reconnect (`apps/api/src/modules/ws/`, `apps/web/src/hooks/useLiveMatch.ts`)**
@@ -26,7 +44,7 @@
    - **Innings Summary (G2):** Triggered once per `(match_id, cycle_number, innings)` on innings completion; server selects 3 verified highlights and Gemini picks from constrained editorial plan enums.
 5. **Minutes 16–20 — Frontend Polish, Testing & Scaling Trade-offs**
    - Mobile-first (`320px`–`1440px`), Dark/Light themes, accessible tabs/live regions, suppressed replay animations.
-   - Verified with unit/integration tests, 50-client scheduled load test (`p99 = 39.49 ms`, `0` missing/dup/OOO), and black-box M1–M6+G2 assessment runner.
+   - Demonstrate the saved scorecard and ordered reconnect. Use the local 50-client results above and distinguish them from the public single-client smoke.
 
 ---
 
@@ -71,9 +89,9 @@
 19. **How would you scale WebSockets horizontally (G1)?**
     Add Redis pub/sub for post-commit wake-up notifications across API replicas while keeping PostgreSQL as the single source of truth for `seq` and replay, plus leader/advisory locking for the simulator.
 20. **What breaks first at 100,000 concurrent fans?**
-    Per-connection JSON serialization, socket write backpressure, and thundering-herd `since=0` reconnects. Mitigations: share serialized frame buffers per match, shed slow clients (`4008`), and serve `/scorecard` snapshots from cache/read-replicas.
+    Expect socket memory, outbound bandwidth, and simultaneous replays to dominate on one instance. The live dispatcher already serializes each frame once for the match and bounds slow-client buffers. Full-history replay still consumes per-request CPU and bandwidth. Measure the bottleneck, then partition socket fan-out across replicas and keep PostgreSQL authoritative for reconnect.
 21. **How did you test WebSocket ordering and latency?**
-    `run-session-54-load.ts` runs 50 concurrent `ws` clients across manual and 2,500ms `--scheduled` runs, asserting `0` missing/duplicate/out-of-order frames and `< 1,000ms` post-commit delivery (`p99 = 39.49 ms` scheduled).
+    The latest `run-session-54-load.ts --contract-only --scheduled` run used a local isolated database and 50 WebSocket clients. It delivered 1,000/1,000 frames in order with a 19.44 ms maximum post-commit latency. The timed reconnect result was recorded separately.
 22. **How do you handle accessibility on live score updates?**
     ARIA `tablist`/`tabpanel` semantics, keyboard navigation, reduced-motion support, and suppressing `aria-live` announcements during historical replay so screen readers aren't flooded on reconnect.
 23. **How do you prevent XSS in fan chat and AI outputs?**

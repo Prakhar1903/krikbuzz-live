@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import type { Pool } from 'pg';
 import pino from 'pino';
 import { createDatabasePool } from '../../apps/api/src/db/pool.js';
 import {
@@ -115,12 +117,13 @@ async function insertBallBatch(
   );
 }
 
-async function main(): Promise<void> {
+export async function seedBenchmarkFixture(rehearsalPool?: Pool): Promise<void> {
   const logger = pino({ level: 'silent' });
-  const pool = createDatabasePool(getBenchmarkDatabaseUrl(), logger);
+  const pool = rehearsalPool ?? createDatabasePool(getBenchmarkDatabaseUrl(), logger);
+  const expectedDatabase = rehearsalPool ? 'rehearsal_source_test' : undefined;
 
   try {
-    await assertBenchmarkDatabase(pool);
+    await assertBenchmarkDatabase(pool, expectedDatabase);
     const startMs = Date.now();
 
     const client = await pool.connect();
@@ -132,7 +135,7 @@ async function main(): Promise<void> {
     let finalOvers = '0.0';
 
     try {
-      await assertBenchmarkDatabase(client);
+      await assertBenchmarkDatabase(client, expectedDatabase);
       await client.query('BEGIN');
 
       await client.query(
@@ -345,7 +348,7 @@ async function main(): Promise<void> {
     `);
 
     const dbSizeRes = await pool.query<{ db_bytes: string }>(
-      "SELECT pg_database_size('krikbuzz_benchmark')::text AS db_bytes",
+      "SELECT pg_database_size(current_database())::text AS db_bytes",
     );
 
     const explainRes = await pool.query<{ 'QUERY PLAN': string }>(
@@ -406,8 +409,10 @@ async function main(): Promise<void> {
       ),
     );
   } finally {
-    await pool.end();
+    if (!rehearsalPool) await pool.end();
   }
 }
 
-void main();
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  void seedBenchmarkFixture();
+}
