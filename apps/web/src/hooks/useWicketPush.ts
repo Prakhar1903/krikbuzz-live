@@ -184,7 +184,11 @@ export function useWicketPush({
         return;
       }
 
-      let subscription = await registration.pushManager.getSubscription();
+      let subscription = await withTimeout(
+        registration.pushManager.getSubscription(),
+        10_000,
+        'The browser could not check your notification subscription. Try again.',
+      );
       if (!subscription) {
         subscription = await withTimeout(
           registration.pushManager.subscribe({

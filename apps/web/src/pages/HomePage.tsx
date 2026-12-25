@@ -489,7 +489,11 @@ export function HomePage() {
     return () => window.clearTimeout(timer);
   }, [state.connectionStatus, state.initialized, retry]);
 
-  if (disconnected || (saved && state.connectionStatus !== 'live')) {
+  const showSavedScorecard = state.connectionStatus === 'offline' ||
+    (disconnected && Boolean(scorecard)) ||
+    (saved && state.connectionStatus !== 'live');
+
+  if (showSavedScorecard) {
     const useMemory = scorecard && (!saved || scorecard.match.latestSeq > saved.latestSeq);
     const card = useMemory ? scorecard : saved?.payload;
     const timestamp = useMemory ? scorecard.match.lastUpdatedAt : saved?.savedAt;
@@ -619,7 +623,7 @@ export function HomePage() {
         {/* Initial bootstrap error */}
         {!state.initialized && state.errorMessage && (
           <ErrorState
-            title={state.connectionStatus === 'offline' ? "You're offline" : 'Unable to load match'}
+            title="Unable to load match"
             message={state.errorMessage}
             onRetry={retry}
           />
@@ -628,26 +632,6 @@ export function HomePage() {
         {/* Ready match UI */}
         {scorecard && (
           <>
-            {(state.connectionStatus === 'offline' || state.connectionStatus === 'unavailable') && (
-              <div
-                role="status"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-4 py-2.5 text-[13px] text-[var(--warning)]"
-              >
-                <span>
-                  {state.connectionStatus === 'offline'
-                    ? "You're offline. Showing the last received score."
-                    : 'Live connection temporarily unavailable. Showing last received score.'}
-                </span>
-                <button
-                  type="button"
-                  onClick={retry}
-                  className="font-semibold underline underline-offset-2"
-                >
-                  Reconnect
-                </button>
-              </div>
-            )}
-
             <div ref={scoreboardRef}>
               <MatchScoreboard
                 match={scorecard.match}

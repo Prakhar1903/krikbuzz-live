@@ -34,15 +34,18 @@ export async function withTimeout<T>(promise: Promise<T>, ms: number, message: s
 export async function ensureServiceWorkerRegistration(
   timeoutMs = 10_000,
 ): Promise<ServiceWorkerRegistration> {
-  const existing = await navigator.serviceWorker.getRegistration();
-  const registration =
-    existing ?? (await navigator.serviceWorker.register('/sw.js', { scope: '/' }));
-  await withTimeout(
-    navigator.serviceWorker.ready,
+  const getReadyWorker = async () => {
+    const workers = navigator.serviceWorker;
+    if (!(await workers.getRegistration())) {
+      await workers.register('/sw.js', { scope: '/' });
+    }
+    return workers.ready;
+  };
+  return withTimeout(
+    getReadyWorker(),
     timeoutMs,
     'The service worker did not become ready. Reload the page and try again.',
   );
-  return registration;
 }
 
 export function detectPushSupport(): PushSupportCheck {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { detectPushSupport, urlBase64ToUint8Array, withTimeout } from '../src/services/push';
+import { ensureServiceWorkerRegistration, detectPushSupport, urlBase64ToUint8Array, withTimeout } from '../src/services/push';
 import { cleanupDevicePushOnLogout } from '../src/hooks/useWicketPush';
 
 function loadServiceWorker(options: {
@@ -193,5 +193,17 @@ describe('withTimeout (push enable must never hang silently)', () => {
     await expect(
       withTimeout(Promise.reject(new Error('boom')), 1_000, 'too slow'),
     ).rejects.toThrow('boom');
+  });
+});
+
+describe('push worker startup', () => {
+  it.each(['lookup', 'registration', 'activation'])('times out stalled %s', async stage => {
+    const pending = new Promise(() => {});
+    vi.stubGlobal('navigator', { serviceWorker: {
+      getRegistration: () => stage === 'lookup' ? pending : Promise.resolve(undefined),
+      register: () => stage === 'registration' ? pending : Promise.resolve({}),
+      ready: pending,
+    } });
+    await expect(ensureServiceWorkerRegistration(20)).rejects.toThrow('did not become ready');
   });
 });
