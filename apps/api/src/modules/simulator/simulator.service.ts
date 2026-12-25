@@ -74,6 +74,8 @@ export interface SimulatorService {
   getLatestSeq: (matchId: string) => Promise<number | null>;
 }
 
+const SLOW_SAVE_MS = 500;
+
 export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorService {
   const listeners = new Set<DeliveryListener>();
 
@@ -128,7 +130,17 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
     options: AdvanceMatchOptions,
   ): Promise<AdvanceMatchResult> {
     const intervalMs = options.intervalMs ?? deps.intervalMs;
+    // Time each stage so a rare slow save can be traced to the step that caused it.
+    const startedAt = performance.now();
+    let markedAt = startedAt;
+    const stepMs: Record<string, number> = {};
+    const markStep = (step: string): void => {
+      const now = performance.now();
+      stepMs[step] = Math.round(now - markedAt);
+      markedAt = now;
+    };
     const client = await deps.pool.connect();
+    markStep('connect');
 
     let committedEvent: CommittedDeliveryEvent | null = null;
     let abortedCycleNumber: number | null = null;
@@ -151,6 +163,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         }
         return { status: 'locked' };
       }
+      markStep('lockMatch');
 
       const runtime = await findRuntimeState(client, matchId);
       if (options.mode === 'scheduled' && runtime && !runtime.is_due) {
@@ -278,6 +291,8 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
           ? 0
           : consecutiveIllegal + 1;
 
+      markStep('prepare');
+
       // Always keep the demo match 'live' once simulation starts, even across cycles.
       const rawSeq = await allocateMatchSeq(client, matchId, 'live');
       const seq = parsePgBigIntToSafeNumber(rawSeq, 'matches.last_seq');
@@ -289,6 +304,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         seq: rawSeq,
         delivery: result.delivery,
       });
+      markStep('insertBall');
 
       if (result.matchCompleted && result.state.result) {
         await completeCycle(client, cycleId, {
@@ -308,6 +324,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
           events: result.events,
           abortedCycleNumber,
         });
+      markStep('predictions');
 
       await upsertRuntimeState(client, {
         matchId,
@@ -317,6 +334,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         consecutiveIllegalDeliveries: nextConsecutiveIllegal,
         intervalMs,
       });
+      markStep('saveState');
 
       if (deps.commentaryEnabled) {
         await registerCommentaryJobInTx(client, {
@@ -371,7 +389,15 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         await options.beforeCommitHook();
       }
 
+      markStep('jobs');
+
       await client.query('COMMIT');
+      markStep('commit');
+
+      const totalMs = Math.round(performance.now() - startedAt);
+      if (totalMs > SLOW_SAVE_MS) {
+        deps.logger.warn({ matchId, seq, totalMs, stepMs }, 'Slow delivery save');
+      }
 
       const publicBall = mapBallRowToPublicBall(ballRow);
       committedEvent = {
