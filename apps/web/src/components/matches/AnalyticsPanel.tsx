@@ -1,22 +1,28 @@
-import { Activity, Crosshair, Target } from 'lucide-react';
-import { lazy, Suspense, useId } from 'react';
+import { lazyPanel } from '../../utils/lazyPanel';
+import type { LiveScoreOverlay } from '../../utils/liveMatchReducer';
+import { Activity, Crosshair, Target, Box } from 'lucide-react';
+import { Suspense, useId } from 'react';
 import { useCycleWagonHistory } from '../../hooks/useCycleWagonHistory';
 import type {
   CompletedInningsView,
   ConnectionStatus,
   PublicBall,
   ScorecardInningsView,
+  ScorecardResponse,
 } from '../../types/liveMatch';
 import { PitchMapPanel } from './PitchMapPanel';
 import { WagonWheelPanel } from './WagonWheelPanel';
 
-const TrajectoryPanel = lazy(() =>
+const StadiumView = lazyPanel(() => import('./StadiumView'));
+
+const TrajectoryPanel = lazyPanel(() =>
   import('./TrajectoryPanel').then((module) => ({ default: module.TrajectoryPanel })),
 );
 
-export type AnalyticsView = 'wagon' | 'pitch' | 'trajectory';
+export type AnalyticsView = 'wagon' | 'pitch' | 'trajectory' | 'stadium';
 
 export interface AnalyticsPanelProps {
+  readonly liveOverlay: LiveScoreOverlay | null;
   readonly activeView: AnalyticsView;
   readonly onSelectView: (view: AnalyticsView) => void;
   readonly matchId: string;
@@ -32,9 +38,11 @@ export interface AnalyticsPanelProps {
   readonly gapDetected: boolean;
   readonly visibleSeq: number;
   readonly scorecardLatestSeq: number;
+  readonly scorecard: ScorecardResponse;
 }
 
 export function AnalyticsPanel({
+  liveOverlay,
   activeView,
   onSelectView,
   matchId,
@@ -50,6 +58,7 @@ export function AnalyticsPanel({
   gapDetected,
   visibleSeq,
   scorecardLatestSeq,
+  scorecard,
 }: AnalyticsPanelProps) {
   const titleId = useId();
   const { history, retry } = useCycleWagonHistory({
@@ -82,7 +91,7 @@ export function AnalyticsPanel({
           <div
             role="group"
             aria-label="Analytics view"
-            className="order-last grid w-full grid-cols-3 items-center rounded-xl border sm:order-none sm:flex sm:w-auto border-[var(--border)] bg-[var(--surface)] p-0.5"
+            className="order-last grid w-full grid-cols-4 items-center rounded-xl border sm:order-none sm:flex sm:w-auto border-[var(--border)] bg-[var(--surface)] p-0.5"
           >
             <button
               type="button"
@@ -110,6 +119,15 @@ export function AnalyticsPanel({
             >
               <Activity size={14} aria-hidden="true" />
               <span>Trajectory</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeView === 'stadium'}
+              onClick={() => onSelectView('stadium')}
+              className="flex min-h-11 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-[9px] px-1 text-[11px] sm:flex-row sm:gap-1.5 sm:text-xs font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
+            >
+              <Box size={14} aria-hidden="true" />
+              <span>Stadium</span>
             </button>
           </div>
         </div>
@@ -215,6 +233,19 @@ export function AnalyticsPanel({
             liveDeliveries={liveDeliveries}
             lastAnimatedSeq={lastAnimatedSeq}
             playerNamesById={playerNamesById}
+          />
+        </Suspense>
+      )}
+      {activeView === 'stadium' && (
+        <Suspense fallback={<p role="status">Loading stadium…</p>}>
+          <StadiumView
+            liveOverlay={liveOverlay}
+            matchId={matchId}
+            lastAnimatedSeq={lastAnimatedSeq}
+            cycleId={cycleId}
+            liveDeliveries={liveDeliveries}
+            scorecard={scorecard}
+            connectionStatus={connectionStatus}
           />
         </Suspense>
       )}

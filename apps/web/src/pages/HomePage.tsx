@@ -69,7 +69,7 @@ const AnalyticsPanel = lazy(() =>
 );
 
 function parseAnalyticsViewParam(raw: string | null): AnalyticsView {
-  return raw === 'pitch' || raw === 'trajectory' ? raw : 'wagon';
+  return raw === 'pitch' || raw === 'trajectory' || raw === 'stadium' ? raw : 'wagon';
 }
 
 function parseTabParam(raw: string | null): MatchTab {
@@ -797,6 +797,7 @@ export function HomePage() {
                 <Suspense fallback={<Skeleton className="h-[540px] w-full" />}>
                   <AnalyticsPanel
                     key={`${scorecard.match.id}:${scorecard.match.cycleId ?? 'no-cycle'}`}
+                    liveOverlay={overlay}
                     activeView={activeAnalyticsView}
                     onSelectView={handleSelectAnalyticsView}
                     matchId={scorecard.match.id}
@@ -815,6 +816,7 @@ export function HomePage() {
                     visibleSeq={state.visibleSeq}
                     scorecardLatestSeq={scorecard.match.latestSeq}
                   />
+                    scorecard={scorecard}
                 </Suspense>
               )}
 

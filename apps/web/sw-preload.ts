@@ -33,7 +33,7 @@ export function pwaPreloadPlugin(): Plugin {
       const urls = readdirSync(dist, { recursive: true, encoding: 'utf8' })
         .map(name => name.split(path.sep).join('/'))
         .filter(name => /^(index\.html|theme-init\.js|manifest\.webmanifest|favicon\.svg|(?:assets|icons|flags|images|fonts)\/.+\.(?:m?js|css|woff2?|png|jpg|svg|webp|avif))$/.test(name)
-          && !name.includes('TrajectoryPanel'))
+          && !name.includes('TrajectoryPanel') && !name.includes('StadiumView'))
         .sort();
       for (const url of urls) hash.update(url).update(readFileSync(path.join(dist, url)));
       const version = hash.digest('hex').slice(0, 20);

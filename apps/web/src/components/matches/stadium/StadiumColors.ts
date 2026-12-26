@@ -1,0 +1,18 @@
+export const STADIUM_PALETTE = {
+  pitch: '#b9cfa3',
+  apron: '#92a87a',
+  boundary: '#ffffff',
+  standBase: '#0c1b2e',
+  standSeat: '#14233b',
+  vipSeat: '#1a2d4d',
+  advertising: ['#155eef', '#111827', '#020617', '#1d2939', '#0f172a'],
+  crowdTeamA: '#155eef',
+  crowdTeamB: '#ff4f2b',
+  crowdNeutral: '#7c8fa6',
+  sky: '#020816',
+  skyline: '#091726',
+  roof: '#070f1c',
+  scoreboard: '#050c1b',
+  limeAccent: '#c5f64a',
+  navyAccent: '#081632',
+} as const;
