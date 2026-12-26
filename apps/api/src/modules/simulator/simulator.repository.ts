@@ -11,6 +11,7 @@ export interface LockedMatchRow {
   readonly venue: string;
   readonly status: MatchStatus;
   readonly last_seq: string | number;
+  readonly tx_started_at: Date | string;
 }
 
 export interface RuntimeStateRow {
@@ -38,7 +39,8 @@ export async function lockMatch(
 ): Promise<LockedMatchRow | null> {
   const clause = skipLocked ? 'FOR UPDATE SKIP LOCKED' : 'FOR UPDATE';
   const result = await client.query<LockedMatchRow>(
-    `SELECT id, team_a, team_b, match_format, venue, status, last_seq
+    `SELECT id, team_a, team_b, match_format, venue, status, last_seq,
+            clock_timestamp() AS tx_started_at
      FROM matches
      WHERE id = $1
      ${clause}`,
@@ -251,6 +253,7 @@ export async function upsertRuntimeState(
     readonly rngState: number;
     readonly consecutiveIllegalDeliveries: number;
     readonly intervalMs: number;
+    readonly txStartedAt?: Date | string;
   },
 ): Promise<void> {
   await client.query(
@@ -260,7 +263,13 @@ export async function upsertRuntimeState(
      )
      VALUES (
        $1, $2, $3::jsonb, $4, $5,
-       clock_timestamp() + ($6 * interval '1 millisecond'),
+       CASE
+         WHEN $7::timestamptz IS NULL THEN clock_timestamp() + ($6 * interval '1 millisecond')
+         ELSE GREATEST(
+           clock_timestamp() + interval '50 millisecond',
+           $7::timestamptz + ($6 * interval '1 millisecond')
+         )
+       END,
        clock_timestamp()
      )
      ON CONFLICT (match_id) DO UPDATE SET
@@ -268,7 +277,13 @@ export async function upsertRuntimeState(
        state_json = EXCLUDED.state_json,
        rng_state = EXCLUDED.rng_state,
        consecutive_illegal_deliveries = EXCLUDED.consecutive_illegal_deliveries,
-       next_delivery_at = clock_timestamp() + ($6 * interval '1 millisecond'),
+       next_delivery_at = CASE
+         WHEN $7::timestamptz IS NULL THEN clock_timestamp() + ($6 * interval '1 millisecond')
+         ELSE GREATEST(
+           clock_timestamp() + interval '50 millisecond',
+           $7::timestamptz + ($6 * interval '1 millisecond')
+         )
+       END,
        updated_at = clock_timestamp()`,
     [
       params.matchId,
@@ -277,6 +292,7 @@ export async function upsertRuntimeState(
       params.rngState,
       params.consecutiveIllegalDeliveries,
       params.intervalMs,
+      params.txStartedAt ?? null,
     ],
   );
 }

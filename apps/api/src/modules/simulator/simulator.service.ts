@@ -333,6 +333,7 @@ export function createSimulatorService(deps: SimulatorServiceDeps): SimulatorSer
         rngState: nextRngState,
         consecutiveIllegalDeliveries: nextConsecutiveIllegal,
         intervalMs,
+        txStartedAt: lockedMatch.tx_started_at,
       });
       markStep('saveState');
 

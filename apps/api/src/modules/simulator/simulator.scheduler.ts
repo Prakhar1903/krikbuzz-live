@@ -72,7 +72,7 @@ export function createSimulatorScheduler(deps: SimulatorSchedulerDeps): Simulato
       }
 
       if (outcome.status === 'not_due') {
-        scheduleNext(Math.min(deps.intervalMs, Math.max(50, outcome.nextDeliveryInMs)));
+        scheduleNext(Math.min(deps.intervalMs, Math.max(50, outcome.nextDeliveryInMs + 15)));
         return;
       }
 
