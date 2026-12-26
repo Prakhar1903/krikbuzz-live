@@ -1,6 +1,7 @@
+import * as repository from '../../src/modules/commentary/commentary.repository.js';
 import pino from 'pino';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import type { AiTextProvider, StructuredGenerationRequest } from '../../src/modules/ai/ai.types.js';
 import {
@@ -384,6 +385,69 @@ describe('Commentary Worker PostgreSQL Integration', () => {
     expect(byBallSeq.get(2)?.commentaryStatus).toBe('failed');
     expect(byBallSeq.get(2)?.source).toBe('fallback');
     expect(byBallSeq.get(2)?.commentary.length).toBeGreaterThan(0);
+  });
+
+  it('returns a claim interrupted by shutdown without spending the only attempt', async () => {
+    const sim = createSimulatorService({
+      pool, logger, defaultSeed: 20261221, intervalMs: 2500,
+      recoveryPolicy: 'fail', commentaryEnabled: true,
+    });
+    await sim.advanceMatch('demo', { mode: 'manual' });
+    const generateForBatch = vi.fn(async () => []);
+    const worker = createCommentaryWorker({
+      pool, logger, enabled: true, batchSize: 1, maxAttempts: 1,
+      commentaryService: { generateForBatch, async generateForDelivery() { throw new Error(); } },
+    });
+    const original = repository.claimDueCommentaryJobs;
+    let stopped: Promise<void> | undefined;
+    const spy = vi.spyOn(repository, 'claimDueCommentaryJobs').mockImplementationOnce(async (...args) => {
+      const jobs = await original(...args);
+      stopped = worker.stop();
+      return jobs;
+    });
+    try {
+      worker.start();
+      await vi.waitFor(() => expect(stopped).toBeDefined());
+      await stopped;
+      expect(generateForBatch).not.toHaveBeenCalled();
+      const jobs = await original(pool, { batchSize: 1, leaseMs: 10000 });
+      expect(jobs[0]).toMatchObject({ attemptCount: 1, reclaimedExpiredLease: false });
+    } finally {
+      spy.mockRestore();
+      await worker.stop();
+    }
+  });
+
+  it('allows one budgeted crash recovery and bounds repeated abandoned leases', async () => {
+    const sim = createSimulatorService({
+      pool, logger, defaultSeed: 20261221, intervalMs: 2500,
+      recoveryPolicy: 'fail', commentaryEnabled: true,
+    });
+    for (let i = 0; i < 2; i++) await sim.advanceMatch('demo', { mode: 'manual' });
+    await claimDueCommentaryJobs(pool, { batchSize: 2, leaseMs: 10000 });
+    await pool.query(`UPDATE commentary_jobs SET lease_until = clock_timestamp() - interval '1 second',
+      attempt_count = ball_seq`);
+    const calls: number[] = [];
+    const worker = createCommentaryWorker({
+      pool, logger, enabled: true, batchSize: 2, maxAttempts: 1, recoverExpiredLease: true,
+      commentaryService: {
+        async generateForDelivery() { throw new Error(); },
+        async generateForBatch(balls) {
+          calls.push(...balls.map(ball => ball.seq));
+          return balls.map(ball => ({ ...ball, text: 'Recovered', source: 'ai' as const,
+            outcome: 'generated' as const, retryable: false, durationMs: 1 }));
+        },
+      },
+    });
+    try {
+      worker.start();
+      await vi.waitFor(async () => expect(await getCommentaryHighWaterSeq(pool, 'demo')).toBe(2));
+      expect(calls).toEqual([1]);
+      const rows = await pool.query('SELECT commentary_status FROM balls ORDER BY seq');
+      expect(rows.rows.map(row => row.commentary_status)).toEqual(['ready', 'failed']);
+    } finally {
+      await worker.stop();
+    }
   });
 
   it('rolls back publication and recovers exhausted, missing or incorrect results', async () => {

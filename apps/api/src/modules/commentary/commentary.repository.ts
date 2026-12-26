@@ -23,6 +23,7 @@ export interface ClaimedCommentaryJob {
   readonly cycleNumber: number;
   readonly ballSeq: number;
   readonly attemptCount: number;
+  readonly reclaimedExpiredLease: boolean;
   readonly leaseToken: string;
   readonly createdAtMs: number;
   readonly ball: PublicBall;
@@ -125,8 +126,8 @@ export async function claimDueCommentaryJobs(
       return [];
     }
 
-    const lockedJobsResult = await client.query<{ ball_id: string }>(
-      `SELECT ball_id
+    const lockedJobsResult = await client.query<{ ball_id: string; expired: boolean }>(
+      `SELECT ball_id, lease_until IS NOT NULL AS expired
        FROM commentary_jobs
        WHERE match_id = $1
          AND cycle_id = $2
@@ -138,6 +139,7 @@ export async function claimDueCommentaryJobs(
       [anchor.match_id, anchor.cycle_id, batchSize],
     );
 
+    const expiredIds = new Set(lockedJobsResult.rows.filter(row => row.expired).map(row => row.ball_id));
     const ballIds = lockedJobsResult.rows.map((r) => r.ball_id);
     if (ballIds.length === 0) {
       await client.query('COMMIT');
@@ -216,6 +218,7 @@ export async function claimDueCommentaryJobs(
         cycleNumber: row.cycle_number,
         ballSeq: ball.seq,
         attemptCount: row.job_attempt_count,
+        reclaimedExpiredLease: expiredIds.has(row.id),
         leaseToken,
         createdAtMs:
           row.job_created_at instanceof Date

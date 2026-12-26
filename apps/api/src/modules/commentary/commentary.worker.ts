@@ -33,6 +33,7 @@ export interface CommentaryWorkerDeps {
   readonly batchSize?: number;
   readonly maxBatchWaitMs?: number;
   readonly maxAttempts?: number;
+  readonly recoverExpiredLease?: boolean;
   readonly retryBaseMs?: number;
   readonly retryMaxMs?: number;
   readonly leaseMs?: number;
@@ -73,6 +74,7 @@ export function createCommentaryWorker(deps: CommentaryWorkerDeps): CommentaryWo
   let stopping = false;
   let pumpScheduled = false;
   let pumping = false;
+  let pendingPump: Promise<void> | undefined;
   let wakeDuringPump = false;
   let pollTimer: NodeJS.Timeout | null = null;
   let batchWaitTimer: NodeJS.Timeout | null = null;
@@ -130,7 +132,7 @@ export function createCommentaryWorker(deps: CommentaryWorkerDeps): CommentaryWo
     pumpScheduled = true;
     queueMicrotask(() => {
       pumpScheduled = false;
-      void pump();
+      pendingPump = pump();
     });
   }
 
@@ -266,8 +268,13 @@ export function createCommentaryWorker(deps: CommentaryWorkerDeps): CommentaryWo
   async function runBatch(jobs: ClaimedCommentaryJob[], epoch: number): Promise<void> {
     // A provider cooldown blocks inference, not publication. Keep draining
     // due jobs with grounded text rather than building an unbounded backlog.
-    const eligible = providerCooldownUntilMs > now() ? [] : jobs.filter((j) =>
-      j.attemptCount <= maxAttempts && now() - j.createdAtMs < maxJobAgeMs);
+    const eligible = providerCooldownUntilMs > now() ? [] : jobs.filter((job) => {
+      // A killed process may never have received its response. Allow one
+      // budgeted recovery only for abandoned leases, never ordinary failures.
+      const recovery = deps.recoverExpiredLease && job.reclaimedExpiredLease &&
+        job.attemptCount === maxAttempts + 1;
+      return (job.attemptCount <= maxAttempts || recovery) && now() - job.createdAtMs < maxJobAgeMs;
+    });
     const bySeq = new Map<number, CommentaryGenerationResult | null>();
     if (eligible.length) {
       try {
@@ -323,7 +330,15 @@ export function createCommentaryWorker(deps: CommentaryWorkerDeps): CommentaryWo
           leaseMs,
         });
 
-        if (!running || stopping || claimed.length === 0) {
+        if (!running || stopping) {
+          // Shutdown raced the claim. No provider call was made for these jobs.
+          await Promise.all(claimed.map(job => rescheduleCommentaryJob(deps.pool, {
+            ballId: job.ballId, leaseToken: job.leaseToken, delayMs: 0,
+            failureReason: 'shutdown', decrementAttempt: true,
+          })));
+          break;
+        }
+        if (claimed.length === 0) {
           break;
         }
 
@@ -385,10 +400,10 @@ export function createCommentaryWorker(deps: CommentaryWorkerDeps): CommentaryWo
     running = false;
     clearTimers();
 
-    if (activeBatches.size > 0) {
+    if (pendingPump || activeBatches.size > 0) {
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
-        Promise.allSettled(Array.from(activeBatches)),
+        Promise.allSettled([pendingPump, ...activeBatches]),
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, shutdownGraceMs);
           timer.unref();
@@ -463,6 +478,7 @@ export function createConfiguredCommentaryWorker(params: {
     batchSize: params.config.aiCommentaryBatchSize,
     maxBatchWaitMs: params.config.aiCommentaryMaxBatchWaitMs,
     maxAttempts: params.config.aiCommentaryMaxAttempts,
+    recoverExpiredLease: params.config.aiCommentaryProvider === 'cloudflare',
     retryBaseMs: params.config.aiCommentaryRetryBaseMs,
     retryMaxMs: params.config.aiCommentaryRetryMaxMs,
     leaseMs: Math.max(params.config.aiCommentaryLeaseMs, params.config.aiCommentaryTimeoutMs + 5000),
