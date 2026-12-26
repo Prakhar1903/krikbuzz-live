@@ -798,6 +798,7 @@ export function HomePage() {
                   <AnalyticsPanel
                     key={`${scorecard.match.id}:${scorecard.match.cycleId ?? 'no-cycle'}`}
                     liveOverlay={overlay}
+                    scorecard={scorecard}
                     activeView={activeAnalyticsView}
                     onSelectView={handleSelectAnalyticsView}
                     matchId={scorecard.match.id}
@@ -816,7 +817,6 @@ export function HomePage() {
                     visibleSeq={state.visibleSeq}
                     scorecardLatestSeq={scorecard.match.latestSeq}
                   />
-                    scorecard={scorecard}
                 </Suspense>
               )}
 
