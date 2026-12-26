@@ -170,6 +170,13 @@ export function createConfiguredInningsSummaryService(params: {
       ? aiCoordinator.wrapProvider(rawProvider, 'innings_summary')
       : rawProvider;
 
+  if (!config.inningsSummaryEnabled || !provider) {
+    logger.warn(
+      { reason: !config.inningsSummaryEnabled ? 'SUMMARY_AI_DISABLED' : 'PROVIDER_UNAVAILABLE' },
+      'Innings summaries will use deterministic highlights',
+    );
+  }
+
   return createInningsSummaryService({
     provider,
     logger,

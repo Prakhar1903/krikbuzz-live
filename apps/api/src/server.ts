@@ -36,6 +36,7 @@ const simulatorScheduler = createSimulatorScheduler({
 
 const reserveGeminiRequest = config.geminiApiKey ? createGeminiBudget(pool, {
   dailyLimit: config.geminiDailyRequestLimit ?? 400,
+  summaryDailyLimit: config.geminiSummaryDailyLimit,
   moderationReserve: config.geminiModerationReserve ?? 100,
   lifetimeLimit: config.geminiLifetimeRequestLimit,
 }) : undefined;
