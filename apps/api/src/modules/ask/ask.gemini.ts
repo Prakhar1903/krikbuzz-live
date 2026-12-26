@@ -1,5 +1,5 @@
 import { normalizeQuestion } from './ask.normalizer.js';
-import { resolvePlayerQuery } from './ask.statistics.js';
+import { getAllMatchPlayers, resolvePlayerQuery } from './ask.statistics.js';
 import type { Logger } from 'pino';
 import type { AiTextProvider } from '../ai/ai.types.js';
 import { geminiAskPlanJsonSchema, geminiAskPlanSchema } from './ask.schemas.js';
@@ -16,7 +16,9 @@ Rules:
 - Use null for all irrelevant fields. Never supply a reason or a free-text answer.
 - Use MATCH unless a team, innings, over or window is requested. For "this innings" use INNINGS with innings null. Do not infer an innings number or team.
 - For a comparison of two batters use COMPARE_BATTERS. For total runs from fours and sixes use BOUNDARY_RUNS.
-- Keep "player" and "secondPlayer" to the raw name/fragment from the question (or null).`;
+- Keep "player" and "secondPlayer" to the raw name/fragment from the question (or null).
+- For a single-player follow-up that refers to the previous player with a pronoun, classify the requested statistic and leave "player" null if the question omits their name. The server binds the player from context.
+- A player's team and the previous answer's innings are context only. Leave "team" and "innings" null unless explicitly requested.`;
 
 export interface AskGeminiInterpreterDeps {
   readonly provider: AiTextProvider;
@@ -50,6 +52,8 @@ export interface AskGeminiInterpreter {
 }
 
 const SUSPICIOUS_FIELD_REGEX = /https?:\/\/|<[^>]+>|;\s*(select|drop|insert|delete|update)\b/i;
+const PLAYER_PRONOUN_REGEX = /\b(he|she|him|his|her|their|they|them)\b/;
+const PLAYER_PRONOUN_FIELD_REGEX = /^(he|she|him|his|her|their|they|them)$/i;
 
 export function createAskGeminiInterpreter(
   deps: AskGeminiInterpreterDeps,
@@ -67,11 +71,23 @@ export function createAskGeminiInterpreter(
 
     inFlight += 1;
     try {
+      const q = normalizeQuestion(params.question);
+      const context = params.context;
+      const roster = getAllMatchPlayers();
+      const previousPlayer = context?.cycleNumber === undefined
+        ? undefined
+        : roster.find(player => player.id === context.playerId &&
+          (context.teamId === undefined || context.teamId === player.teamId));
+      const mentions = (name: string) =>
+        ` ${q.normalized} `.includes(` ${normalizeQuestion(name).normalized} `);
+      const namedPlayers = roster.filter(player => mentions(player.name));
+      const contextualPlayer = previousPlayer && PLAYER_PRONOUN_REGEX.test(q.normalized) &&
+        namedPlayers.every(player => player.id === previousPlayer.id) ? previousPlayer : undefined;
       const userText = JSON.stringify({
         question: params.question,
         matchTeams: ['India', 'Australia'],
         rosterHint: params.rosterNames,
-        contextHint: params.context ?? null,
+        contextHint: contextualPlayer ? { playerId: contextualPlayer.id, name: contextualPlayer.name } : null,
       });
 
       const res = await deps.provider.generateStructuredJson({
@@ -110,7 +126,6 @@ export function createAskGeminiInterpreter(
       }
 
       const d = validated.data;
-      const q = normalizeQuestion(params.question);
       if (d.intent === 'UNSUPPORTED' || d.intent === 'AMBIGUOUS') {
         return { ok: true, durationMs: res.durationMs, plan: {
           intent: d.intent, scope: 'MATCH', team: null, playerQuery: null, secondPlayerQuery: null,
@@ -119,6 +134,10 @@ export function createAskGeminiInterpreter(
       }
       const comparison = d.intent === 'COMPARE_BATTERS' || d.intent === 'COMPARE_BOWLERS';
       const playerIntent = comparison || /^(BATTER_|BOWLER_)/.test(d.intent);
+      const singlePlayer = playerIntent && !comparison;
+      const echoesPronoun = singlePlayer && contextualPlayer && d.player !== null &&
+        PLAYER_PRONOUN_FIELD_REGEX.test(d.player) && mentions(d.player);
+      const requestedPlayer = echoesPronoun ? null : d.player;
       const needsOver = d.intent === 'OVER_SUMMARY' || d.intent === 'COMPARE_TEAMS_AFTER_OVERS';
       const needsWindow = d.intent === 'LAST_N_BALLS' || d.intent === 'WICKETS_IN_LAST_OVERS';
       const validPlayer = (name: string | null) => {
@@ -126,14 +145,22 @@ export function createAskGeminiInterpreter(
         if (!name || SUSPICIOUS_FIELD_REGEX.test(name)) return false;
         const resolved = resolvePlayerQuery(name, d.team);
         if (resolved.kind !== 'resolved') return false;
-        const mentioned = (' ' + q.normalized + ' ').includes(' ' + name.toLowerCase() + ' ');
-        return mentioned || (params.context?.playerId === resolved.player.id &&
-          /\b(he|she|him|his|her|their)\b/.test(q.normalized));
+        return mentions(name) || (!comparison && contextualPlayer?.id === resolved.player.id);
       };
+      const resolvedPlayer = requestedPlayer === null ? undefined : resolvePlayerQuery(requestedPlayer);
+      const boundPlayer = singlePlayer && requestedPlayer === null
+        ? contextualPlayer ?? (namedPlayers.length === 1 ? namedPlayers[0] : undefined)
+        : undefined;
+      const playerTeam = boundPlayer?.teamId ??
+        (resolvedPlayer?.kind === 'resolved' ? resolvedPlayer.player.teamId : undefined);
+      // Gemini sometimes echoes a player's roster team without a team filter being asked for.
+      const team = singlePlayer && q.teamHint === null && d.scope !== 'TEAM' && d.team === playerTeam
+        ? null : d.team;
       if (
         (!playerIntent && d.player !== null) || (!comparison && d.secondPlayer !== null) ||
-        !validPlayer(d.player) || !validPlayer(d.secondPlayer) ||
-        (d.scope === 'TEAM' && !d.team) || (d.team && d.team !== q.teamHint) ||
+        !validPlayer(requestedPlayer) || !validPlayer(d.secondPlayer) ||
+        (d.scope === 'TEAM' && !team) || (team && team !== q.teamHint) ||
+        (singlePlayer && playerTeam && q.teamHint && playerTeam !== q.teamHint) ||
         (d.innings && d.innings !== q.inningsHint) ||
         (q.inningsHint !== null && d.innings !== q.inningsHint && d.intent !== 'FIRST_INNINGS_SCORE') ||
         (q.teamHint !== null && !d.team && !playerIntent) ||
@@ -154,8 +181,8 @@ export function createAskGeminiInterpreter(
         plan: {
           intent: d.intent,
           scope: q.normalized.includes('this innings') ? 'INNINGS' : d.scope,
-          team: d.team,
-          playerQuery: d.player,
+          team,
+          playerQuery: boundPlayer?.id ?? requestedPlayer,
           secondPlayerQuery: d.secondPlayer,
           innings: d.innings,
           over: d.over,

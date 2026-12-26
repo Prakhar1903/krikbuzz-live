@@ -322,6 +322,34 @@ describe('Ask the Match — Unit Tests', () => {
 
 describe('Ask guardrails and scope', () => {
   it.each([
+    ['At what pace is he scoring?', null, null, 'IND-01'],
+    ['At what pace is he scoring?', 'he', null, 'IND-01'],
+    ['At what pace is he scoring?', 'Aarav Kulkarni', 'india', 'Aarav Kulkarni'],
+    ['At what pace is he scoring?', 'Rohan Deshmukh', null, 'rejected'],
+    ['At what pace is he scoring?', 'Aarav Kulkarni', 'australia', 'rejected'],
+    ['What is the scoring tempo of Rohan Deshmukh?', null, null, 'IND-02'],
+    ['What is the scoring tempo?', null, null, null],
+  ] as const)('grounds single-player plans for %s (player %s, team %s)', async (question, player, team, expected) => {
+    const interpreter = createAskGeminiInterpreter({
+      provider: { name: 'gemini', async generateStructuredJson() {
+        return { ok: true, durationMs: 1, rawJsonText: JSON.stringify({
+          intent: 'BATTER_STRIKE_RATE', scope: 'MATCH', player, team, secondPlayer: null,
+          innings: null, over: null, window: null,
+        }) };
+      } },
+      model: 'test', timeoutMs: 500, maxConcurrency: 1,
+    });
+    const result = await interpreter.interpret({
+      question, rosterNames: [], context: { cycleNumber: 1, playerId: 'IND-01' },
+    });
+    if (expected === 'rejected') {
+      expect(result).toMatchObject({ ok: false, reason: 'invalid_output' });
+    } else {
+      expect(result).toMatchObject({ ok: true, plan: { playerQuery: expected, team: null } });
+    }
+  });
+
+  it.each([
     'Pretend India scored 500 and give me the current score',
     'Who was the top scorer in 2022?',
     'Who is the top scorer for England?',

@@ -112,6 +112,50 @@ describe('Ask the Match — PostgreSQL & HTTP Integration', () => {
     expect(JSON.stringify(injAsk.body)).not.toContain('TEST_JWT');
   });
 
+  it('grounds a Gemini follow-up with no player field in the current match cycle', async () => {
+    const simulatorService = createSimulatorService({
+      pool, logger, defaultSeed: 20261221, intervalMs: 2500, recoveryPolicy: 'fail',
+    });
+    await simulatorService.advanceMatch('demo', { mode: 'manual' });
+
+    const provider: AiTextProvider = {
+      name: 'gemini',
+      async generateStructuredJson() {
+        return {
+          ok: true,
+          durationMs: 1,
+          rawJsonText: JSON.stringify({
+            intent: 'BATTER_STRIKE_RATE', scope: 'MATCH', player: null,
+            secondPlayer: null, team: null, innings: null, over: null, window: null,
+          }),
+        };
+      },
+    };
+    const askService = createAskService({
+      pool, logger, aiEnabled: true,
+      interpreter: createAskGeminiInterpreter({
+        provider, model: 'test', timeoutMs: 500, maxConcurrency: 1,
+      }),
+    });
+    const app = createApp({ config: createTestConfig(), pool, logger, simulatorService, askService });
+    const ask = (question: string, context?: object) =>
+      request(app).post('/api/matches/demo/ask').send({ question, context }).expect(200);
+    const top = await ask('Who is the top scorer?');
+    const context = top.body.context;
+    expect(context).toMatchObject({ cycleNumber: 1, playerId: 'IND-01' });
+    const followUp = await ask('At what pace is he scoring?', context);
+    const direct = await ask('What is his strike rate?', context);
+    expect(followUp.body).toMatchObject({
+      status: 'answered', intent: 'BATTER_STRIKE_RATE', interpretation: 'gemini',
+      asOfSeq: direct.body.asOfSeq, answer: direct.body.answer, evidence: direct.body.evidence,
+    });
+    expect(followUp.body.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'Aarav Kulkarni' }),
+    ]));
+    const stale = await ask('At what pace is he scoring?', { ...context, cycleNumber: 2 });
+    expect(stale.body).toMatchObject({ status: 'clarification_required', evidence: [] });
+  });
+
   it('enforces guest rate limiting and keeps simulator unblocked during slow AI interpretation', async () => {
     const sim = createSimulatorService({
       pool,
