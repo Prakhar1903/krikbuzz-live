@@ -448,6 +448,7 @@ export function createConfiguredCommentaryWorker(params: {
     params.commentaryService ??
     createConfiguredCommentaryService({
       config: params.config,
+      pool: params.pool,
       logger: params.logger,
       aiCoordinator: params.aiCoordinator,
     });

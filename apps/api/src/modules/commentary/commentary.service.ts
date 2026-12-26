@@ -1,6 +1,10 @@
 import type { Logger } from 'pino';
+import type { Pool } from 'pg';
 import type { AppConfig } from '../../config/env.js';
 import { createGeminiProvider, type AiCoordinator, type AiTextProvider } from '../ai/index.js';
+import { createCloudflareNeuronBudget } from '../ai/cloudflare.budget.js';
+import { createCloudflareGraniteCommentaryService } from '../ai/cloudflare.commentary.js';
+import { createCloudflareProvider } from '../ai/cloudflare.provider.js';
 import type { PublicBall } from '../simulator/simulator.types.js';
 import { buildCommentaryFacts } from './commentary.facts.js';
 import { renderFallbackCommentary } from './commentary.fallback.js';
@@ -319,10 +323,44 @@ export function createCommentaryService(deps: CommentaryServiceDeps): Commentary
 
 export function createConfiguredCommentaryService(params: {
   readonly config: AppConfig;
+  readonly pool?: Pool;
   readonly logger?: Logger;
   readonly aiCoordinator?: AiCoordinator;
 }): CommentaryService {
-  const { config, logger, aiCoordinator } = params;
+  const { config, pool, logger, aiCoordinator } = params;
+  if (config.aiCommentaryProvider === 'cloudflare') {
+    let infer:
+      | ReturnType<typeof createCloudflareProvider>
+      | undefined;
+    if (config.aiCommentaryEnabled && config.cloudflareAccountId && config.cloudflareApiToken) {
+      try {
+        infer = createCloudflareProvider({
+          accountId: config.cloudflareAccountId,
+          apiToken: config.cloudflareApiToken,
+          model: config.cloudflareAiModel,
+          timeoutMs: config.aiCommentaryTimeoutMs,
+        });
+      } catch (err) {
+        logger?.warn(
+          { err },
+          'Invalid Cloudflare Workers AI configuration; falling back to deterministic commentary',
+        );
+      }
+    }
+    const budget = pool
+      ? createCloudflareNeuronBudget(pool, config.cloudflareDailyNeuronLimit)
+      : undefined;
+    return createCloudflareGraniteCommentaryService({
+      enabled: config.aiCommentaryEnabled,
+      infer,
+      budget,
+      timeoutMs: config.aiCommentaryTimeoutMs,
+      maxConcurrency: config.aiCommentaryMaxConcurrency,
+      maxBatchSize: config.aiCommentaryBatchSize,
+      logger,
+    });
+  }
+
   const rawProvider =
     config.aiProvider === 'gemini' && config.geminiApiKey
       ? createGeminiProvider({ apiKey: config.geminiApiKey })

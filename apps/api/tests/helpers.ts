@@ -72,7 +72,12 @@ export function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     aiModerationTimeoutMs: 8000,
     aiModerationMaxConcurrency: 5,
     aiCommentaryEnabled: false,
+    aiCommentaryProvider: 'gemini',
     aiCommentaryModel: 'gemini-3.5-flash-lite',
+    cloudflareAccountId: undefined,
+    cloudflareApiToken: undefined,
+    cloudflareAiModel: '@cf/ibm-granite/granite-4.0-h-micro',
+    cloudflareDailyNeuronLimit: 8000,
     aiCommentaryTimeoutMs: 8000,
     aiCommentaryMaxConcurrency: 2,
     aiCommentaryBatchSize: 2,
@@ -133,6 +138,9 @@ export async function prepareTestDatabase(pool: Pool): Promise<void> {
     await verifyTestDatabase(client);
     await client.query(
       'TRUNCATE TABLE push_outbox_jobs, push_subscriptions, innings_summaries, commentary_jobs, match_commentary_state, chat_messages, match_chat_state, chat_rate_limit_state, predictions, balls, match_runtime_state, match_cycles, users, matches RESTART IDENTITY',
+    );
+    await client.query(
+      "UPDATE cloudflare_neuron_budget SET quota_day = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date, reserved_neurons = 0, used_neurons = 0, lifetime_requests = 0, lifetime_neurons = 0 WHERE singleton",
     );
   } finally {
     client.release();

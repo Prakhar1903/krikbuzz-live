@@ -67,11 +67,24 @@ export const moderationEnvSchema = z.object({
 
 export const commentaryEnvSchema = z.object({
   AI_COMMENTARY_ENABLED: booleanFlagSchema,
+  AI_COMMENTARY_PROVIDER: z.enum(['gemini', 'cloudflare', 'disabled']).optional(),
   AI_COMMENTARY_MODEL: z
     .string()
     .trim()
     .regex(/^[a-z0-9][a-z0-9.-]{1,63}$/i, 'Invalid Gemini model identifier.')
     .default('gemini-3.5-flash-lite'),
+  CLOUDFLARE_ACCOUNT_ID: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  CLOUDFLARE_API_TOKEN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  CLOUDFLARE_AI_MODEL: z.string().trim().default('@cf/ibm-granite/granite-4.0-h-micro'),
+  CLOUDFLARE_DAILY_NEURON_LIMIT: z.coerce.number().min(0).max(50_000).default(8000),
   AI_COMMENTARY_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(8000),
   AI_COMMENTARY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
   AI_COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(6).default(2),
@@ -198,7 +211,12 @@ export interface AppConfig {
   aiModerationTimeoutMs: number;
   aiModerationMaxConcurrency: number;
   aiCommentaryEnabled: boolean;
+  aiCommentaryProvider: 'gemini' | 'cloudflare' | 'disabled';
   aiCommentaryModel: string;
+  cloudflareAccountId?: string;
+  cloudflareApiToken?: string;
+  cloudflareAiModel: string;
+  cloudflareDailyNeuronLimit: number;
   aiCommentaryTimeoutMs: number;
   aiCommentaryMaxConcurrency: number;
   aiCommentaryBatchSize: number;
@@ -277,7 +295,12 @@ export function loadAppConfig(source: NodeJS.ProcessEnv = process.env): AppConfi
     aiModerationTimeoutMs: data.AI_MODERATION_TIMEOUT_MS,
     aiModerationMaxConcurrency: data.AI_MODERATION_MAX_CONCURRENCY,
     aiCommentaryEnabled: data.AI_COMMENTARY_ENABLED,
+    aiCommentaryProvider: data.AI_COMMENTARY_PROVIDER ?? data.AI_PROVIDER,
     aiCommentaryModel: data.AI_COMMENTARY_MODEL,
+    cloudflareAccountId: data.CLOUDFLARE_ACCOUNT_ID,
+    cloudflareApiToken: data.CLOUDFLARE_API_TOKEN,
+    cloudflareAiModel: data.CLOUDFLARE_AI_MODEL,
+    cloudflareDailyNeuronLimit: data.CLOUDFLARE_DAILY_NEURON_LIMIT,
     aiCommentaryTimeoutMs: data.AI_COMMENTARY_TIMEOUT_MS,
     aiCommentaryMaxConcurrency: data.AI_COMMENTARY_MAX_CONCURRENCY,
     aiCommentaryBatchSize: data.AI_COMMENTARY_BATCH_SIZE,
