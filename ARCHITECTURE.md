@@ -1,10 +1,10 @@
 # Krikbuzz Live — Architecture
 
-This root-level overview summarizes the **implemented Day 1 architecture** of Krikbuzz Live. For full sequence diagrams, see [docs/architecture.md](docs/architecture.md); for the relational schema and ER diagram, see [docs/database.md](docs/database.md); for planned Day 2–7 work, see [docs/future.md](docs/future.md).
+The API, simulator and WebSocket hub share one Node process. PostgreSQL holds the ordered delivery log, match snapshot, predictions, chat and worker queues. See the [release audit](docs/final-submission-audit.md) for measured results.
 
 ## System Overview
 
-In production, a single Express 5 HTTP server serves both the REST API (`/api/*`) and the compiled React single-page application (`apps/web/dist`) from the same origin, backed by a private PostgreSQL 18 database on Railway. Local Docker Compose uses PostgreSQL 16.
+In production, a single Express 5 HTTP server serves both the REST API (`/api/*`) and the compiled React single-page application (`apps/web/dist`) from the same origin, backed by a private PostgreSQL database on Railway. Local Docker Compose uses PostgreSQL 16.
 
 ```mermaid
 flowchart TB
@@ -18,7 +18,7 @@ flowchart TB
   end
   Server --> App
   API -->|"pg Pool (max 15, parameterized SQL)"| PG["PostgreSQL 18 (Private Network)"]
-  Server -.->|"Reserved path: /ws (JSON 404 today)"| WS["Future WebSocket Server (Day 2)"]
+  Server <-->|"/ws"| WS["Live delivery and ordered replay"]
 ```
 
 ## Monorepo Layout
@@ -49,7 +49,7 @@ flowchart TB
    - `logout()` clears React auth state inside `startTransition()` so leaving a protected route does not race with a `/login` redirect.
    - Transient network errors preserve the stored token and retry automatically on the browser `online` event.
 4. **Routing & CSP:**
-   - `/api/*` and reserved `/ws` return JSON `404` before static middleware. Missing asset paths with file extensions return `404`, not `index.html`.
+   - Unknown API paths return JSON `404`. The HTTP upgrade handler accepts WebSockets at `/ws`. Missing asset paths with file extensions return `404`, not `index.html`.
    - Helmet enforces `script-src 'self'` (no `'unsafe-inline'`); `/theme-init.js` loads externally in `<head>` to prevent theme flashing without relaxing CSP.
 5. **Health vs readiness:**
    - `GET /api/health` returns `200 {"status":"ok"}` with zero external calls.
@@ -60,21 +60,22 @@ flowchart TB
 Four versioned tables live in `database/migrations/001_initial_schema.sql`:
 
 - `users` — normalized unique email, Argon2id hash, constrained `'fan' | 'admin'` role.
-- `matches` — text primary key supporting `'demo'`, `last_seq BIGINT` for future atomic delivery sequence allocation.
+- `matches` — text primary key supporting `'demo'`, `last_seq BIGINT` for atomic delivery sequence allocation.
 - `match_cycles` — separates repeated simulated games under `'demo'`, enforcing at most one `active` cycle per match via partial unique index.
 - `balls` — enforces `UNIQUE (match_id, seq)`, composite FK `(cycle_id, match_id) → match_cycles (id, match_id)`, non-negative runs, `total_runs = runs_off_bat + extras`, nullable tracking/commentary fields, and supports multiple illegal deliveries sharing the same displayed `ball_number`.
 
-No delivery rows or fake scores are populated on Day 1.
+Later migrations add simulator state, prediction settlement, fan chat, commentary, summaries, push subscriptions and provider budgets. Migration 010 records Cloudflare neuron reservations separately from Gemini usage.
+
+The simulator locks the match, advances its snapshot and commits the new ball and sequence together. The hub immediately sends that committed row to contiguous clients. Other clients catch up in bounded batches. Background workers perform inference outside the transaction and publish updates with independent cursors.
 
 ## Key Engineering Decisions
 
 - **PostgreSQL + direct parameterized SQL (`pg`):** Full control over relational invariants, row-level locking, advisory locks, and transactions with zero ORM abstraction overhead.
 - **Same-origin production serving:** Simplifies cookies/CORS/CSP and removes cross-origin setup friction while keeping `/api` cleanly separated.
 - **Multi-stage Debian slim Docker image:** Ensures native `argon2` compatibility, preserves npm workspace symlinks (`@krikbuzz/shared`), and runs as non-root `node`.
-- **Honest Day 1 scope:** Simulator, WebSockets (`/ws`), Redis Pub/Sub, predictions, chat, and AI are intentionally deferred to Days 2–7 and documented in [docs/future.md](docs/future.md).
+- **Scaling:** One process owns connected sockets. Multiple replicas would need cross-instance wake-ups and reconciliation against PostgreSQL.
 
-## Known Day 1 Tradeoffs & Next Steps
+## Known tradeoffs
 
 - Stateless JWTs have no server-side denylist or refresh token flow yet (copied tokens remain valid until `exp`, default `1h`; DB lookup still enforces deletions and role changes immediately).
 - `sessionStorage` reduces cross-tab persistence compared to `localStorage` but remains readable if XSS occurs (mitigated by strict CSP and React escaping; `HttpOnly` cookies + CSRF are a natural hardening upgrade).
-- Day 2 attaches the 2.5s simulator, atomic `matches.last_seq` allocation, and `/ws` WebSocket broadcasts onto this foundation.

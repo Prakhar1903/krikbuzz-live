@@ -4,7 +4,7 @@ A mobile-first cricket match centre designed for live scoring, real-time fan eng
 
 **Live demo:** [https://krikbuzz-api-production.up.railway.app](https://krikbuzz-api-production.up.railway.app)
 
-> **Day 1 status:** The full-stack foundation, authentication, authorization, PostgreSQL schema, responsive Match Centre UI, production Docker image, and Railway deployment are complete. The match simulator currently displays the seeded `demo` fixture (`scheduled`)—no fake scores or ball history are generated yet.
+> **Live demo** — The simulated India–Australia T20 loops with a delivery every 2.5 seconds by default. See the [walkthrough](docs/assessment-walkthrough.md) for test evidence and limitations.
 
 ## Screenshots
 
@@ -29,12 +29,12 @@ A mobile-first cricket match centre designed for live scoring, real-time fan eng
 | Offline detection & automatic reconnect recovery        | Implemented     | Re-fetches failed match & session requests on `online`            |
 | Production Express static serving & Dockerfile          | Implemented     | Same-origin API + SPA fallback + non-root container               |
 | Railway production deployment                           | Implemented     | HTTPS live app + private PostgreSQL                               |
-| Cricket simulator & WebSocket broadcasting              | Planned (Day 2) | 1 delivery every 2.5s, atomic `seq`, replay on reconnect          |
-| Over predictions, leaderboard, & fan chat               | Planned (Day 3) | Server-side locking, AI moderation                                |
-| AI commentary & Ask the Match                           | Planned (Day 4) | Grounded in backend-computed stats                                |
-| Redis Pub/Sub horizontal scaling                        | Planned (Day 5) | Two backend replicas + coordinated simulator                      |
-| Offline PWA, notifications, voice, & SVG analytics      | Planned (Day 6) | Wagon wheel, pitch map, Manhattan, Worm                           |
-| Optional lightweight 3D trajectory replay               | Planned (Day 7) | Only after mandatory features are verified live                   |
+| Cricket simulator & WebSocket broadcasting              | Implemented | 1 delivery every 2.5s, atomic `seq`, replay on reconnect          |
+| Over predictions, leaderboard, & fan chat               | Implemented | Server-side locking, AI moderation                                |
+| AI commentary & Ask the Match                           | Implemented | Grounded in backend-computed stats                                |
+| Redis Pub/Sub horizontal scaling                        | Planned | Two backend replicas + coordinated simulator                      |
+| Offline PWA, notifications, voice, & SVG analytics      | Implemented | Wagon wheel, pitch map, delivery filters                           |
+| Optional lightweight 3D trajectory replay               | Implemented | Simulated tracking, slow motion and replay                   |
 
 ## Technology Stack
 
@@ -58,6 +58,7 @@ In production, a single Express 5 server serves both `/api/*` endpoints and the 
 flowchart LR
   Browser["Browser (React SPA)"] -->|"Same-origin HTTPS /api/*"| Express["Express 5 Server"]
   Browser -->|"Static assets & SPA routes"| Express
+  Browser <-->|"WebSocket /ws"| Express
   Express -->|"Parameterized SQL (pg Pool)"| PG["PostgreSQL (Private)"]
 ```
 
@@ -72,7 +73,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the root-level overview, [docs/archit
 npm ci
 
 # 2. Create your local environment file and add a JWT secret
-cp .env.example .env
+cp -n .env.example .env
+# Set SIMULATOR_ENABLED=true in .env for the live demo.
 openssl rand -hex 32   # Paste the output into JWT_SECRET in .env
 
 # 3. Start local PostgreSQL (bound to 127.0.0.1:5434; creates krikbuzz_dev and krikbuzz_test)
@@ -139,15 +141,16 @@ Open `http://localhost:5173`.
 | `POST` | `/api/auth/signup`                   | Public (rate-limited) | Creates a `fan` user; ignores client `role` fields   | Implemented     |
 | `POST` | `/api/auth/login`                    | Public (rate-limited) | Verifies credentials; returns JWT + public user      | Implemented     |
 | `GET`  | `/api/auth/me`                       | Bearer JWT            | Returns authenticated user from PostgreSQL           | Implemented     |
-| `GET`  | `/api/matches`                       | Public                | Lists seeded match metadata (`demo`)                 | Implemented     |
+| `GET`  | `/api/matches`                       | Public                | Lists current match scores (`demo`)                 | Implemented     |
 | `GET`  | `/api/admin/status`                  | Bearer JWT (`admin`)  | Returns non-sensitive runtime & DB status            | Implemented     |
-| `GET`  | `/api/matches/:id/balls?since=<seq>` | Planned               | Replay missed deliveries after reconnect             | Planned (Day 2) |
-| `WS`   | `/ws?matchId=<id>&since=<seq>`       | Planned               | Real-time ball broadcast stream                      | Planned (Day 2) |
-| `POST` | `/api/matches/:id/simulate`          | Planned               | Simulator control endpoint                           | Planned (Day 2) |
-| `POST` | `/api/matches/:id/predictions`       | Planned               | Submit over prediction                               | Planned (Day 3) |
-| `GET`  | `/api/matches/:id/leaderboard`       | Planned               | Match leaderboard                                    | Planned (Day 3) |
-| `POST` | `/api/matches/:id/chat`              | Planned               | Fan chat message                                     | Planned (Day 3) |
-| `POST` | `/api/matches/:id/ask`               | Planned               | Grounded AI match Q&A                                | Planned (Day 4) |
+| `GET`  | `/api/matches/:id/balls?since=<seq>` | Public | Replay missed deliveries after reconnect             | Implemented |
+| `GET`  | `/api/matches/:id/scorecard`         | Public | Match snapshot for scoreboard and reconnect recovery | Implemented |
+| `WS`   | `/ws?matchId=<id>&since=<seq>`       | Public | Real-time ball broadcast stream                      | Implemented |
+| `POST` | `/api/matches/:id/simulate`          | Admin JWT | Admin simulator control endpoint                     | Implemented |
+| `POST` | `/api/matches/:id/predictions`       | Bearer JWT | Submit over prediction                               | Implemented |
+| `GET`  | `/api/matches/:id/leaderboard`       | Optional JWT | Match leaderboard                                    | Implemented |
+| `POST` | `/api/matches/:id/chat`              | Bearer JWT | Fan chat message                                     | Implemented |
+| `POST` | `/api/matches/:id/ask`               | Optional JWT | Grounded AI match Q&A                                | Implemented |
 
 **Auth status codes:** `401 Unauthorized` means authentication is missing, invalid, or expired. `403 Forbidden` means the user is authenticated, but their server-side role lacks permission (e.g., a `fan` calling `/api/admin/status`). Signup always assigns `'fan'` explicitly and ignores any `role` field sent by the client.
 
@@ -240,7 +243,32 @@ Normal `docker compose up -d` starts **only** PostgreSQL for local development.
 - **Database:** Railway PostgreSQL on private networking only (no public TCP proxy enabled).
 - **Secrets:** Managed exclusively in Railway variables (`DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `CLIENT_ORIGIN`, `TRUST_PROXY=1`, `NODE_ENV=production`, optional `ADMIN_EMAIL` / `ADMIN_PASSWORD`). Never commit `.env` files or secrets.
 
-_(Railway CLI notes `railway.json` Config as Code deprecation starting 2027-01-01; the current service settings are sufficient for Day 1 and can be migrated to `.railway/railway.ts` before that deadline.)_
+See the [database cutover and rollback checklist](docs/railway-render-cutover.md) before changing hosting.
+
+### Live scoring and commentary
+
+The simulator targets a 2.5-second interval measured from the match lock query so database work counts toward the interval. After commit the hub broadcasts the public ball directly to clients waiting for that sequence. It replays gaps from PostgreSQL. Reconnect with the last contiguous sequence. Omitting `since` joins live play and explicit `since=0` requests the entire history.
+
+For Cloudflare Workers AI, set `AI_COMMENTARY_PROVIDER=cloudflare`, configure the account ID and token privately, then enable `AI_COMMENTARY_ENABLED`. Migration 010 persists a daily budget of 8,000 neurons by default. Granite selects compatible phrase IDs for up to two deliveries at a time. The server validates each selection and fills in player names. Commentary arrives separately and may use a labelled fallback on quota exhaustion or provider failure.
+
+Run `node scripts/live-railway-check.mjs` for a read-only check of the public API, recent replay and five live deliveries. The optional `--allow-production-writes` flag creates a fan account, attempts a prediction, posts chat and queries Ask. It requires operator approval and can use provider quota. See the [release audit](docs/final-submission-audit.md).
+
+### Free-tier Gemini for chat and Ask the Match
+
+Use a dedicated Gemini project that AI Studio identifies as **Free tier**, with billing disabled. Confirm its active limits for the configured model before enabling AI. For a free project with at least 100 requests/day and 15 requests/minute, this profile leaves headroom:
+
+| Railway variable | Value |
+| --- | --- |
+| `AI_PROVIDER` | `gemini` |
+| `ASK_AI_ENABLED` | `true` |
+| `GEMINI_DAILY_REQUEST_LIMIT` | `100` |
+| `GEMINI_MODERATION_RESERVE` | `40` |
+| `GEMINI_LIFETIME_REQUEST_LIMIT` | Remove this variable. An empty value is parsed as zero. |
+
+Keep the Gemini key server-side. The six-request minute cap still applies across features. With the settings above, other Gemini workloads can consume up to the first 60 daily reservations, leaving at least 40 for moderation. The five-request lifetime cap used for the smoke test persists in PostgreSQL and does not reset on redeploy. Removing the variable lets the daily and minute limits govern new requests without resetting the database. Stage these settings for an approved release, then verify safe chat returns 201, abusive chat returns 422, and a contextual paraphrase returns `interpretation: "gemini"`. The existing commentary and innings summary settings are outside this change.
+
+If quota runs out, chat returns 503 without publishing the message. Ask still answers supported questions with its deterministic interpreter. Railway logs can distinguish `Local Gemini budget denied request before provider call` from an upstream HTTP error.
+
 
 ## AI Usage Log
 
@@ -254,7 +282,7 @@ Krikbuzz Live is being built incrementally with AI assistance as a pairing tool 
 
 ## Limitations & Roadmap
 
-- The `demo` match is currently static metadata (`scheduled`); live simulation, WebSockets, predictions, chat, and AI begin on Day 2+.
+- The simulator and sockets run on one instance. Provider-backed features depend on credentials and quota. A fallback line does not count as verified AI commentary.
 - JWT logout removes the token from the client immediately; without a server-side denylist or refresh tokens, a copied token remains valid until `exp` (`1h`).
 - Full roadmap: [docs/future.md](docs/future.md)
-- Interview walkthrough guide: [docs/walkthrough/day-1.md](docs/walkthrough/day-1.md)
+- [20-minute interview walkthrough](docs/assessment-walkthrough.md)

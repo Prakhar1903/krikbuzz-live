@@ -1,17 +1,13 @@
 # Krikbuzz Live — project handover
 
-Updated 24 December 2026 IST · Full Stack Developer, Build · Round 2 · solo assessment
+Updated 26 December 2026 IST · Full Stack Developer, Build · Round 2 · solo assessment
 
 ## Start here in a new chat
 
 > Read PROJECT_CONTEXT.md and inspect the current working tree, including untracked files. Preserve all existing work. Start with the next checkpoint below, unless I request a different task. Do not stage, commit, push, deploy or change production without my explicit instruction. If I ask for a prompt, give me a detailed copyable IDE prompt and leave code unchanged.
 
-**Next checkpoint — resolve the release gaps.** Check the signed-in Gemini quota and repeat real browser verification, then verify the public deployment when authorized. See [Session 5.5 findings](docs/day-5-assessment-audit.md).
+**Current checkpoint.** Review the [release audit](docs/final-submission-audit.md) and [walkthrough](docs/assessment-walkthrough.md). Granite commentary is enabled with an 8,000-neuron daily budget. Use the current checkout and inspect Git status before edits. Older day notes below are historical records.
 
-- Open the **same local checkout**. Its directory is named `Kriqbuzz`, the app is **Krikbuzz Live** and the repository is [Prakhar1903/krikbuzz-live](https://github.com/Prakhar1903/krikbuzz-live). A fresh clone will omit uncommitted code and this handover.
-- At the end of the local review, HEAD on `master` and the local tracking ref `origin/master` both read `99a852f` (Day 3). These refs changed independently during the review. No remote fetch was performed. The index was empty. Preserve all modified and untracked files, including Days 4–5 and this handover. Avoid reset, clean, stash, checkout and wholesale formatting.
-
-- [Railway URL recorded in README](https://krikbuzz-api-production.up.railway.app) · [health](https://krikbuzz-api-production.up.railway.app/api/health) · [readiness](https://krikbuzz-api-production.up.railway.app/api/readiness). **Current production revision, uptime, billing, simulator, AI settings and public repo visibility were not checked for this handover.** Do not infer deployment from local code, a commit or a prior test report.
 - Treat the organizer brief below as the grading contract. For implementation details prefer current code and tests over old prompts. [README](README.md), [ARCHITECTURE](ARCHITECTURE.md), [early roadmap](docs/future.md) and parts of the day notes still describe earlier stages.
 - Preserve the user's work and budget. Ask before new dependencies. Run focused checks while iterating, then a proper release verification before submission. Give real results and distinguish browser checks, automated tests, real provider calls, mocks, local runs and live measurements. Never print secrets or commit environment files. Do not infer permission to spend money or submit the form.
 
@@ -263,15 +259,11 @@ See the [assessment audit](docs/day-5-assessment-audit.md) and [walkthrough guid
 - **Verdict: remain RED; no production integration.** See [Session 5.7A.2 results, examples and limitations](docs/day-5-cloudflare-benchmark.md). The earlier historical report and charges remain separate from the ignored v2 manifest/results artifacts.
 - Final local checks: 107 focused AI, commentary and WebSocket tests across 12 suites, API typecheck, focused ESLint and API build passed. No staging, commit, push or deployment.
 
-## Remaining roadmap in priority order
+## Remaining release work
 
-1. Confirm project-specific provider capacity and recheck the changed UI in both themes, including two-tab recovery and 320 px layouts.
-2. **Release checkpoint — M1–M7 first.** When explicitly authorized, organize genuine commits, push, migrate and deploy. Verify public HTTPS/WSS, incognito auth and roles, `demo` cadence over innings/cycle transitions, correct stats, 50 connected fans, ordered replay, prediction locking/settlement/ties, 422 and 429 chat behavior, actual commentary and grounded Ask. Measure live latency separately from offline catch-up. Verify G2 on the live build. Avoid waiting until the deadline to discover hosting issues.
-3. **6.1–6.3 — working bonus features.** Installable PWA with offline scorecard and honest stale timestamp, opt-in wicket push with permission and deduplication, voice Ask with editable transcript and text fallback. Verify platform support on the live site. Never cache private authenticated responses indiscriminately.
-4. **6.4 — G1.** Two actual API instances and Redis pub/sub for post-commit wake-ups. Keep PostgreSQL authoritative, coordinate simulation, prevent duplicate delivery and preserve replay when notifications drop. Test clients on different instances. This remains planned.
-5. **7.1–7.3 — cricket visualizations after mandatory live checks.** SVG wagon wheel from shot angle and distance, SVG pitch map from pitch coordinates and length filters, short SIX/WICKET CSS overlays, then a lazy-loaded 3D trajectory tab with replay and orbit controls. Use committed sequence events, skip animation backlogs, simulated tracking labels, text equivalents, reduced motion and a low-end 2D fallback. Keep score/feed first. Seek dependency approval before adding 3D libraries.
-6. **7.4 — final release and walkthrough.** Regression, live smoke/load and reconnect, deployment checks, current documentation, AI usage log, test accounts, actual measured results and three-line submission draft. Verify both links before the owner submits.
-7. **Deferred phases 10–13.** Keep profiles, achievements, win probability, tournaments, full stadium, fielders, Blender assets, player animation, slow motion, camera angles, flying stumps and simulated swing/spin for later. The user wants these retained as future work. Protect the graded scope and deadline first.
+1. Verify sustained Granite coverage, storage growth and delivery latency on the public URL. Check real-device notification and voice support.
+2. Rehearse the actual database destination before any approved January migration. Preserve Granite budget state, replay history and the existing URL. Verify unattended cadence after the separate Railway plan transition.
+3. Redis fan-out and expanded stadium visuals remain future work. The existing client includes offline scorecards, wagon wheel, pitch map, and simulated trajectory replay.
 
 ## Three walkthrough answers to practice
 

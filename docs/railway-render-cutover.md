@@ -163,7 +163,7 @@ Before using either service entry, run `psql -X --dbname='service=kb_source' -c 
 
 ### Compare the frozen source and restored target
 
-- [ ] Record row counts for all application tables, including users, matches, balls, cycles, runtime state, predictions, chat and rate-limit state, commentary jobs and cursors, innings summaries, push subscriptions and outbox, Gemini budget, and schema migrations. Compare migration filenames and PostgreSQL sequence positions where applicable.
+- [ ] Record row counts for all application tables, including users, matches, balls, cycles, runtime state, predictions, chat and rate-limit state, commentary jobs and cursors, innings summaries, push subscriptions and outbox, Gemini budget, Cloudflare neuron budget, and schema migrations. Compare migration filenames and PostgreSQL sequence positions where applicable.
 - [ ] Compare the exact `demo` snapshot from each database with `psql -X -v ON_ERROR_STOP=1` and the appropriate service entry. Verify the ordered replay digest over stored ball rows or compare the actual replay payloads in the rehearsal. Keep data extracts private.
 
 ```sql
@@ -181,6 +181,8 @@ SELECT filename FROM schema_migrations ORDER BY filename;
 - [ ] Record the frozen `last_seq` as **N**. No-go on mismatched counts or state, network failures, insufficient disk, or an outage estimate beyond the approved window.
 
 ## 4. Switch the existing Railway service
+
+- [ ] Preserve the active Granite provider and 8,000-neuron daily cap. Compare the frozen and restored Cloudflare budget row before starting workers. Verify fresh commentary resumes with the existing cursor, without reprocessing historical deliveries.
 
 - [ ] Keep the old deployment stopped. On **krikbuzz-api → Variables**, replace only `DATABASE_URL` with the verified Render URL and review staged changes. Keep the service, hostname, JWT secret, client origins and existing feature settings. Deploy the approved revision once with the staged variables. Verify its effective target without displaying credentials. [Railway variables](https://docs.railway.com/variables)
 - [ ] Treat the deploy as the **writer handoff**. The repository's Railway config runs `npm run db:deploy` before startup, and the app can accept writes as soon as it becomes reachable. Keep Railway PostgreSQL frozen. From this point assume Render may have accepted changes unless you can prove otherwise.

@@ -4,7 +4,7 @@
 
 ## Release evidence and submission checklist
 
-**Checked 25 December 2026.** The public link is [Krikbuzz Live](https://krikbuzz-api-production.up.railway.app). GitHub reports a successful Railway deployment for `917cf88`. The working-tree release fixes still need an approved release before they are part of the public build.
+**Baseline checked 25 December 2026.** The public link is [Krikbuzz Live](https://krikbuzz-api-production.up.railway.app). GitHub subsequently reported success for `1dade53`. See the [26 December audit](final-submission-audit.md) for the latest measurements and remaining checks.
 
 | Scope | Evidence |
 | --- | --- |
@@ -25,12 +25,12 @@
 
 ## 1. 20-Minute Walkthrough Structure
 
-1. **Minutes 0–3 — Architecture & Data Model (`ARCHITECTURE.md`, `database/migrations/001..009`)**
+1. **Minutes 0–3 — Architecture & Data Model (`ARCHITECTURE.md`, `database/migrations/001..010`)**
    - Monorepo (`packages/shared`, `apps/api`, `apps/web`) with strict TypeScript and raw parameterized SQL (`pg`).
    - Single PostgreSQL transaction commits each delivery (`balls`), updates `matches.last_seq`, settles eligible predictions, and enqueues `commentary_jobs` / `innings_summaries` work.
 2. **Minutes 3–7 — Realtime & Ordered Reconnect (`apps/api/src/modules/ws/`, `apps/web/src/hooks/useLiveMatch.ts`)**
    - `/ws?matchId=demo&since=<seq>` uses a per-socket cursor and `replaying` vs `live` state machine.
-   - Replay drains committed rows up to a fixed high-water mark (`last_seq`), rechecks for concurrent commits, then joins the shared per-match live dispatcher (coalesced post-commit wake-ups + low-frequency reconciliation).
+   - Replay drains committed rows up to a fixed high-water mark (`last_seq`), rechecks for concurrent commits, then receives contiguous committed rows directly. The shared dispatcher repairs gaps from PostgreSQL.
    - Frontend `liveMatchReducer` tracks `visibleSeq` separately from `contiguousSeq` so an HTTP `/scorecard` snapshot never skips missed deliveries during WebSocket catch-up.
 3. **Minutes 7–11 — Predictions, Concurrency & Leaderboard (`apps/api/src/modules/predictions/`)**
    - `UNIQUE (match_id, cycle_number, innings, over_number, user_id)` enforces one prediction per fan per over at the database level.
@@ -39,7 +39,7 @@
 4. **Minutes 11–16 — Grounded AI, Moderation & Shared Quota (`apps/api/src/modules/ai/`, `commentary/`, `ask/`, `innings-summary/`)**
    - **Shared `AiCoordinator`:** Enforces `maxTotalConcurrent = 6`, `maxBackgroundConcurrent = 3`, bounded interactive queue, deadline subtraction, and a shared 429/5xx cooldown with half-open single-probe recovery.
    - **Chat Moderation:** Fail-closed (`422` on abuse, `503` if moderation unavailable) + PostgreSQL rolling 5-per-10s rate limit (`429`).
-   - **Commentary:** Asynchronous batched worker (`batchSize=2`, `maxBatchWaitMs=2800`), factual validation against delivery data, and deterministic fallback so the 2.5s simulator is never blocked.
+   - **Commentary:** Asynchronous batched worker (`batchSize=2`, `maxBatchWaitMs=2800`), Granite selects compatible phrase IDs under an 8,000-neuron daily budget, and deterministic fallback so the 2.5s simulator is never blocked.
    - **Ask the Match:** Gemini classifies into a strict `intent` + `scope` JSON plan; PostgreSQL + server cricket stats compute every number; unsupported/future questions are explicitly refused.
    - **Innings Summary (G2):** Triggered once per `(match_id, cycle_number, innings)` on innings completion; server selects 3 verified highlights and Gemini picks from constrained editorial plan enums.
 5. **Minutes 16–20 — Frontend Polish, Testing & Scaling Trade-offs**
@@ -67,7 +67,7 @@
 8. **Why does the simulator run every 2.5 seconds and how does it recover on restart?**
    `createSimulatorScheduler` ticks every `2500ms`; `matches.last_seq` preserves ordering. The runtime row stores the cycle ID, snapshot, RNG state and next delivery time.
 9. **How do you prevent AI commentary from slowing down the 2.5s simulator?**
-   The ball transaction only inserts a lightweight `commentary_jobs` row. A separate background worker claims batches with leases, releases the DB connection before calling Gemini, and uses deterministic fallback if Gemini fails or times out.
+   The ball transaction only inserts a lightweight `commentary_jobs` row. A separate background worker claims batches with leases, releases the DB connection before calling Granite, and uses deterministic fallback if Granite fails or times out.
 10. **How do you stop Gemini from hallucinating cricket stats in Ask the Match?**
     Gemini never writes raw statistics; it only outputs a structured `{ intent, scope, team, player, ... }` plan validated by Zod. All runs, strike rates, and leaderboards are computed deterministically on the server from PostgreSQL.
 11. **What happens if Gemini returns a 429 or 503 during a live match?**
@@ -77,7 +77,7 @@
 13. **How is chat rate limiting implemented?**
     PostgreSQL-backed rolling window (`5` attempts per `10` seconds per user across matches), returning HTTP `429` with retry guidance.
 14. **Why batch commentary (`batchSize=2`, `maxBatchWaitMs=2800`)?**
-    At 1 ball / 2.5s (`34,560` balls/day), batching 2 deliveries cuts Gemini RPM in half (~12 RPM) when batches fill. Provider latency and retries add to the wait.
+    At 1 ball / 2.5s (`34,560` balls/day), batching 2 deliveries cuts Granite requests per minute in half (~12 RPM) when batches fill. Provider latency and retries add to the wait.
 15. **How do you ensure innings summaries (G2) aren't regenerated per viewer?**
     `innings_summaries` has a unique key on `(match_id, cycle_number, innings)` and a lease-based job state (`pending` -> `ready` / `fallback`), generated once per completed innings.
 16. **Why separate WS `updates` subscriptions (`ball` vs `chat,commentary,predictions,summaries`)?**
@@ -91,7 +91,7 @@
 20. **What breaks first at 100,000 concurrent fans?**
     Expect socket memory, outbound bandwidth, and simultaneous replays to dominate on one instance. The live dispatcher already serializes each frame once for the match and bounds slow-client buffers. Full-history replay still consumes per-request CPU and bandwidth. Measure the bottleneck, then partition socket fan-out across replicas and keep PostgreSQL authoritative for reconnect.
 21. **How did you test WebSocket ordering and latency?**
-    The latest `run-session-54-load.ts --contract-only --scheduled` run used a local isolated database and 50 WebSocket clients. It delivered 1,000/1,000 frames in order with a 19.44 ms maximum post-commit latency. The timed reconnect result was recorded separately.
+    An earlier `run-session-54-load.ts --contract-only --scheduled` run used a local isolated database and 50 WebSocket clients. It delivered 1,000/1,000 frames in order with a 19.44 ms maximum post-commit latency. The timed reconnect result was recorded separately.
 22. **How do you handle accessibility on live score updates?**
     ARIA `tablist`/`tabpanel` semantics, keyboard navigation, reduced-motion support, and suppressing `aria-live` announcements during historical replay so screen readers aren't flooded on reconnect.
 23. **How do you prevent XSS in fan chat and AI outputs?**
