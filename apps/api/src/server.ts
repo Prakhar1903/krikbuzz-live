@@ -34,12 +34,20 @@ const simulatorScheduler = createSimulatorScheduler({
   enabled: config.simulatorEnabled,
 });
 
+const reserveGeminiRequest = config.geminiApiKey ? createGeminiBudget(pool, {
+  dailyLimit: config.geminiDailyRequestLimit ?? 400,
+  moderationReserve: config.geminiModerationReserve ?? 100,
+  lifetimeLimit: config.geminiLifetimeRequestLimit,
+}) : undefined;
+
 const sharedAiCoordinator = createAiCoordinator({
-  reserveRequest: config.geminiApiKey ? createGeminiBudget(pool, {
-    dailyLimit: config.geminiDailyRequestLimit ?? 400,
-    moderationReserve: config.geminiModerationReserve ?? 100,
-    lifetimeLimit: config.geminiLifetimeRequestLimit,
-  }) : undefined,
+  reserveRequest: reserveGeminiRequest && (async (workload) => {
+    const reserved = await reserveGeminiRequest(workload);
+    if (!reserved && (workload === 'moderation' || workload === 'ask')) {
+      logger.info({ workload }, 'Local Gemini budget denied request before provider call');
+    }
+    return reserved;
+  }),
 });
 
 const chatService = createConfiguredChatService({

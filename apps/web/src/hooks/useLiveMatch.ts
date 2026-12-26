@@ -293,7 +293,7 @@ export function useLiveMatch(
         synchronized = true;
         retryAttemptRef.current = 0;
         dispatch({ type: 'SET_CONNECTION_STATUS', status: 'live' });
-        showRecoveryNotice(recoveredCount);
+        if (isReconnect) showRecoveryNotice(recoveredCount);
         onSynchronizedRef.current?.(isReconnect);
         if (lastAppliedSeqRef.current > catchupTarget) {
           void runCoalescedScorecardRefresh(mountId, attemptId);

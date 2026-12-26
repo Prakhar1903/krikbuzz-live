@@ -4,6 +4,8 @@ import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { createGeminiProvider, type FetchLike } from '../../src/modules/ai/gemini.provider.js';
+import { createAiCoordinator } from '../../src/modules/ai/ai.coordinator.js';
+import { createGeminiBudget } from '../../src/modules/ai/gemini.budget.js';
 import {
   createAiChatModerator,
   createChatService,
@@ -60,6 +62,77 @@ describe('Chat AI Moderation End-to-End Integration (Express + PostgreSQL + Mock
     expect(res.status).toBe(201);
     return { token: res.body.token as string, userId: res.body.user.id as string };
   }
+
+  it('restores chat and contextual Ask with a recurring budget after the smoke-test cap', async () => {
+    const previous = await pool.query('SELECT * FROM gemini_request_budget WHERE singleton');
+    const row = previous.rows[0];
+    await pool.query(
+      `UPDATE gemini_request_budget SET lifetime_requests = 5, quota_day = NULL,
+         daily_requests = 0, quota_minute = NULL, minute_requests = 0 WHERE singleton`,
+    );
+    const smokeCap = createGeminiBudget(pool, { dailyLimit: 5, moderationReserve: 2, lifetimeLimit: 5 });
+    const makeReply = (payload: object) => Response.json({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(payload) }] } }],
+    });
+    const contextualPlan = () => makeReply({
+      intent: 'BATTER_STRIKE_RATE', scope: 'MATCH', player: null,
+      secondPlayer: null, team: null, innings: null, over: null, window: null,
+    });
+    const fetchStub = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(makeReply({ classification: 'safe' }))
+      .mockResolvedValueOnce(makeReply({ classification: 'harassment' }))
+      .mockResolvedValueOnce(contextualPlan())
+      .mockResolvedValueOnce(contextualPlan())
+      .mockRejectedValue(new Error('Unexpected provider call'));
+
+    try {
+      expect(await smokeCap('moderation')).toBe(false);
+      expect(await smokeCap('ask')).toBe(false);
+      const simulatorService = createSimulatorService({
+        pool, logger, defaultSeed: 20261221, intervalMs: 2500, recoveryPolicy: 'fail',
+      });
+      await simulatorService.advanceMatch('demo', { mode: 'manual' });
+      const app = createApp({
+        config: createTestConfig({ geminiApiKey: 'synthetic-key', askAiEnabled: true }),
+        pool, logger, simulatorService,
+        aiCoordinator: createAiCoordinator({
+          reserveRequest: createGeminiBudget(pool, { dailyLimit: 100, moderationReserve: 40 }),
+        }),
+      });
+      const fan = await signup(app, 'quota@example.com', 'Quota Test Fan');
+      const send = (text: string) => request(app).post('/api/matches/demo/chat')
+        .set('Authorization', `Bearer ${fan.token}`).send({ text });
+      await send('Good bowling!').expect(201);
+      await send('You are a worthless idiot.').expect(422);
+      const first = await request(app).post('/api/matches/demo/ask')
+        .send({ question: 'Who is the top scorer?' }).expect(200);
+      expect(first.body.context).toEqual(expect.objectContaining({ cycleNumber: 1, playerId: expect.any(String) }));
+      const followUp = await request(app).post('/api/matches/demo/ask')
+        .send({ question: 'How quickly is he accumulating?', context: first.body.context }).expect(200);
+      expect(followUp.body).toMatchObject({
+        status: 'answered', interpretation: 'gemini', asOfSeq: 1,
+        evidence: expect.arrayContaining([expect.objectContaining({ label: 'Aarav Kulkarni' })]),
+      });
+      const direct = await request(app).post('/api/matches/demo/ask')
+        .send({ question: 'What is his strike rate?', context: first.body.context }).expect(200);
+      expect(followUp.body.answer).toEqual(direct.body.answer);
+      expect(followUp.body.evidence).toEqual(direct.body.evidence);
+      const stale = await request(app).post('/api/matches/demo/ask')
+        .send({ question: 'How quickly is he accumulating?', context: { ...first.body.context, cycleNumber: 2 } })
+        .expect(200);
+      expect(stale.body).toMatchObject({ status: 'clarification_required', evidence: [] });
+      expect(fetchStub).toHaveBeenCalledTimes(4);
+      const history = await request(app).get('/api/matches/demo/chat').expect(200);
+      expect(history.body.messages).toHaveLength(1);
+    } finally {
+      fetchStub.mockRestore();
+      await pool.query(
+        `UPDATE gemini_request_budget SET lifetime_requests = $1, quota_day = $2,
+           daily_requests = $3, quota_minute = $4, minute_requests = $5 WHERE singleton`,
+        [row.lifetime_requests, row.quota_day, row.daily_requests, row.quota_minute, row.minute_requests],
+      );
+    }
+  });
 
   it('uses the configured runtime moderator and never inserts an incomplete Gemini answer', async () => {
     const reply = (finishReason?: string) => Response.json({
