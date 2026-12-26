@@ -101,7 +101,7 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
           <div className="mx-auto w-full max-w-[420px]">
             <Link
               to="/"
-              className="mb-5 inline-flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
+              className="mb-4 inline-flex min-h-[28px] items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
             >
               <ArrowLeft size={15} aria-hidden="true" />
               Back to Match Centre

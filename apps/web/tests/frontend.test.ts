@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_MATCH_ID, type PublicMatch } from '@krikbuzz/shared';
 import { isRequestCurrent } from '../src/contexts/auth-state';
@@ -221,5 +222,13 @@ describe('Form validation', () => {
       password: expect.any(String),
     });
     expect(validateLoginForm({ email: 'fan@example.com', password: 'secret' })).toEqual({});
+  });
+});
+
+describe('layout shift safeguards', () => {
+  it('reserves the scrollbar gutter and a minimum content height so initial load does not jump', () => {
+    const css = readFileSync('src/styles/globals.css', 'utf8');
+    expect(css).toContain('scrollbar-gutter: stable;');
+    expect(css).toMatch(/main#main-content\s*\{\s*min-height:\s*calc\(100dvh - 160px\);/);
   });
 });

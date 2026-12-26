@@ -55,10 +55,16 @@ export function AppLayout({ children }: { children: ReactNode }) {
             Simulated match centre for demonstration.
           </p>
           <div className="flex items-center gap-4">
-            <Link to="/" className="transition-colors hover:text-[var(--text-primary)]">
+            <Link
+              to="/"
+              className="inline-flex min-h-[28px] items-center transition-colors hover:text-[var(--text-primary)]"
+            >
               Match Centre
             </Link>
-            <Link to="/account" className="transition-colors hover:text-[var(--text-primary)]">
+            <Link
+              to="/account"
+              className="inline-flex min-h-[28px] items-center transition-colors hover:text-[var(--text-primary)]"
+            >
               Account
             </Link>
           </div>

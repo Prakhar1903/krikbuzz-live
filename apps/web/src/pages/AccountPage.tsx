@@ -27,7 +27,7 @@ export function AccountPage() {
           <div>
             <Link
               to="/"
-              className="mb-2 inline-flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="mb-2 inline-flex min-h-[28px] items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <ArrowLeft size={15} aria-hidden="true" />
               Back to Match Centre
