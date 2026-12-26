@@ -93,6 +93,7 @@ export function createMatchesRouter(deps: MatchesRouterDeps): Router {
   });
 
   router.get('/', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const matches = await listMatches(deps.pool);
     res.status(200).json({ matches });
   });

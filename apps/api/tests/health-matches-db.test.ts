@@ -75,6 +75,7 @@ describe('Health, readiness, matches, error handling, and database constraints',
     const app = createTestApp(pool);
     const res = await request(app).get('/api/matches');
     expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
     expect(Array.isArray(res.body.matches)).toBe(true);
   });
 
