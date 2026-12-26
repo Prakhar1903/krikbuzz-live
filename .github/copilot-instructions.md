@@ -1,1 +1,0 @@
-Read the repository root `AGENTS.md` before editing. It contains the shared checkout, safety and verification rules. If the user names a session, read its task file under `docs/tasks/` and work only on that session. Do not start a task automatically just because its file exists.
