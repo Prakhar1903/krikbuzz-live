@@ -40,6 +40,11 @@ export default tseslint.config(
     },
   },
   {
+    // Railway supplies railway/iac in its own runtime. Keep syntax and style checks here.
+    files: ['.railway/railway.ts'],
+    languageOptions: { parserOptions: { projectService: false } },
+  },
+  {
     files: ['apps/api/src/db/**/*.ts'],
     rules: {
       'no-console': 'off',

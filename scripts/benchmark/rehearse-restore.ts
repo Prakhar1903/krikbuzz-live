@@ -14,6 +14,7 @@ import { runMigrations } from '../../apps/api/src/db/migrate.js';
 import { createSimulatorService } from '../../apps/api/src/modules/simulator/index.js';
 import { createWsHub } from '../../apps/api/src/modules/ws/index.js';
 import { createTestConfig } from '../../apps/api/tests/helpers.js';
+import { fetchNormalizedSnapshot } from './restore-digest.js';
 import { seedBenchmarkFixture } from './seed-100k.js';
 
 const run = promisify(execFile);
@@ -31,17 +32,7 @@ async function measure<T>(task: () => Promise<T>) {
 }
 
 async function snapshot(pool: Pool) {
-  const { rows } = await pool.query(`
-    SELECT (SELECT count(*)::int FROM balls) AS balls,
-           (SELECT count(*)::int FROM match_cycles) AS cycles,
-           (SELECT min(seq)::int FROM balls) AS first,
-           (SELECT max(seq)::int FROM balls) AS last,
-           m.last_seq::int AS latest,
-           (SELECT to_jsonb(r) FROM match_runtime_state r WHERE r.match_id = m.id) AS runtime,
-           (SELECT jsonb_agg(filename ORDER BY filename) FROM schema_migrations) AS migrations
-    FROM matches m WHERE m.id = 'demo'
-  `);
-  return rows[0];
+  return fetchNormalizedSnapshot(pool);
 }
 
 async function verifyReplay(pool: Pool) {
