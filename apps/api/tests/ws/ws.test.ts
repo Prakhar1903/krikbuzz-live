@@ -168,6 +168,29 @@ describe('WebSocket hub (/ws)', () => {
     wsBaseUrl = `ws://127.0.0.1:${addr.port}/ws`;
   }
 
+  it('broadcasts the committed row without rereading it and recovers a missed notification', async () => {
+    await startServer({ reconcileIntervalMs: 60_000 });
+    const client = await connectWs(`${wsBaseUrl}?matchId=demo`);
+    openSockets.push(client.ws);
+    const read = vi.spyOn(matchQueries, 'fetchBallBatch');
+    try {
+      const first = await simulatorService.advanceMatch('demo', { mode: 'manual' });
+      if (first.status !== 'committed') throw new Error('Expected committed delivery');
+      expect(await client.waitForFrames(1)).toEqual([{ type: 'ball', ...first.ball }]);
+      expect(read).not.toHaveBeenCalled();
+
+      const other = createSimulatorService({
+        pool, logger, defaultSeed: 20261221, intervalMs: 2500, recoveryPolicy: 'fail',
+      });
+      await other.advanceMatch('demo', { mode: 'manual' });
+      await simulatorService.advanceMatch('demo', { mode: 'manual' });
+      expect((await client.waitForFrames(3)).map(f => f.seq)).toEqual([1, 2, 3]);
+      expect(read).toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('delivers identical ordered live balls to multiple clients and starts omitted since at live edge', async () => {
     await startServer();
 

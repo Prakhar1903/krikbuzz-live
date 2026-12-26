@@ -246,6 +246,12 @@ async function runScenario(mode: LoadMode) {
     pollMs: 400,
   });
 
+  // Start timing before the hub can synchronously broadcast the committed ball.
+  const commitTimes = new Map<number, number>();
+  simulator.onDeliveryCommitted((ev) => {
+    commitTimes.set(ev.ball.seq, performance.now());
+  });
+
   simulator.onDeliveryCommitted((ev) => {
     if (mode !== 'ai_idle') commentaryWorker.wake();
     if (ev.events.some((e) => e.type === 'innings_completed')) {
@@ -295,11 +301,6 @@ async function runScenario(mode: LoadMode) {
     summaryFrames: number;
     extra: string[];
   }> = [];
-
-  const commitTimes = new Map<number, number>();
-  simulator.onDeliveryCommitted((ev) => {
-    commitTimes.set(ev.ball.seq, performance.now());
-  });
 
   for (let i = 0; i < 50; i += 1) {
     const group: (typeof clients)[number]['group'] =

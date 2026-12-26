@@ -386,6 +386,31 @@ export function createWsHub(deps: {
     }
   };
 
+  // Only advance contiguous cursors. The database dispatcher fills any gaps.
+  const broadcastBall = (frame: WsBallFrame, connections: Iterable<WsConnection>): boolean => {
+    const payload = JSON.stringify(frame);
+    let needsCatchUp = false;
+    let wakeCommentary = false;
+    for (const conn of connections) {
+      if (conn.state === 'replaying') {
+        conn.replayPendingNotify = true;
+        continue;
+      }
+      if (conn.state !== 'live' || frame.seq <= conn.cursor) continue;
+      if (frame.seq !== conn.cursor + 1) {
+        needsCatchUp = true;
+        continue;
+      }
+      if (!trySendImmediate(conn, payload)) continue;
+      conn.cursor = frame.seq;
+      flushPendingPredictionUpdate(conn);
+      flushPendingSummaryUpdates(conn);
+      if (conn.commentary?.phase === 'live') wakeCommentary = true;
+    }
+    if (wakeCommentary) notifyCommentaryMatch(frame.matchId);
+    return needsCatchUp;
+  };
+
   const runMatchDispatch = async (matchId: string): Promise<void> => {
     const dispatcher = matchDispatchers.get(matchId);
     if (!dispatcher || dispatcher.dispatching || stopped) return;
@@ -425,20 +450,7 @@ export function createWsHub(deps: {
             if (stopped || batch.length === 0) break;
 
             for (const ball of batch) {
-              const frame: WsBallFrame = { type: 'ball', ...ball };
-              const payload = JSON.stringify(frame);
-
-              for (const conn of liveConns) {
-                if (conn.state !== 'live' || ball.seq <= conn.cursor) continue;
-                if (trySendImmediate(conn, payload)) {
-                  conn.cursor = ball.seq;
-                  flushPendingPredictionUpdate(conn);
-        flushPendingSummaryUpdates(conn);
-                  if (conn.commentary?.phase === 'live') {
-                    notifyCommentaryMatch(matchId);
-                  }
-                }
-              }
+              broadcastBall({ type: 'ball', ...ball }, liveConns);
               cursor = ball.seq;
             }
 
@@ -449,7 +461,7 @@ export function createWsHub(deps: {
         // Flush any pending prediction updates for live sockets already at/past asOfSeq.
         for (const conn of dispatcher.connections) {
           flushPendingPredictionUpdate(conn);
-        flushPendingSummaryUpdates(conn);
+          flushPendingSummaryUpdates(conn);
         }
 
         if (!dispatcher.pendingWakeup) {
@@ -935,6 +947,7 @@ export function createWsHub(deps: {
   const notifyMatch = (
     matchId: string,
     predictionUpdate?: PredictionSettlementNotification | null,
+    committedFrame?: WsBallFrame,
   ): void => {
     if (stopped) return;
     const dispatcher = matchDispatchers.get(matchId);
@@ -951,6 +964,10 @@ export function createWsHub(deps: {
         }
       }
     }
+
+    // The simulator already supplies the committed public row. Avoid two
+    // database round trips on the latency-sensitive live path.
+    if (committedFrame && !broadcastBall(committedFrame, dispatcher.connections)) return;
 
     if (dispatcher.dispatching) {
       dispatcher.pendingWakeup = true;
@@ -1180,7 +1197,7 @@ export function createWsHub(deps: {
 
   const unsubscribeSimulator = deps.simulatorService
     ? deps.simulatorService.onDeliveryCommitted((event) => {
-        notifyMatch(event.matchId, event.predictionUpdate);
+        notifyMatch(event.matchId, event.predictionUpdate, { type: 'ball', ...event.ball });
       })
     : undefined;
 
