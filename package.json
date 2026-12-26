@@ -16,7 +16,7 @@
     "dev:api": "npm run build --workspace=@krikbuzz/shared && npm run dev --workspace=@krikbuzz/api",
     "dev:web": "npm run dev --workspace=@krikbuzz/web",
     "build": "npm run build --workspace=@krikbuzz/shared && npm run build --workspace=@krikbuzz/api && npm run build --workspace=@krikbuzz/web",
-    "start": "npm run start --workspace=@krikbuzz/api",
+    "start": "node --env-file-if-exists=.env apps/api/dist/server.js",
     "typecheck": "npm run build --workspace=@krikbuzz/shared && npm run typecheck --workspace=@krikbuzz/shared && npm run typecheck --workspace=@krikbuzz/api && npm run typecheck --workspace=@krikbuzz/web",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,yaml,yml,css}\"",
