@@ -39,16 +39,20 @@ class FakeRecognition implements VoiceRecognitionAdapter {
   emitError(error: string): void {
     this.onerror?.({ error });
   }
+  private cumulativeResults: ReturnType<FakeRecognition['item']>[] = [];
   // Emit the real Chrome result shape: alternatives are index-accessed
-  // (result[0].transcript), there is no `.alternatives` array.
+  // (result[0].transcript), there is no `.alternatives` array, and `results`
+  // is a cumulative list from index 0..length-1.
   private item(isFinal: boolean, transcript: string) {
     return Object.assign([{ transcript }], { isFinal, length: 1 });
   }
   interim(resultIndex: number, transcript: string): void {
-    this.emit({ resultIndex, results: [this.item(false, transcript)] });
+    this.cumulativeResults[resultIndex] = this.item(false, transcript);
+    this.emit({ resultIndex, results: this.cumulativeResults.slice() });
   }
   final(resultIndex: number, transcript: string): void {
-    this.emit({ resultIndex, results: [this.item(true, transcript)] });
+    this.cumulativeResults[resultIndex] = this.item(true, transcript);
+    this.emit({ resultIndex, results: this.cumulativeResults.slice() });
   }
 }
 
@@ -284,5 +288,15 @@ describe('AskComposer voice UI', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body ?? '{}')) as { question?: string };
     expect(body.question).toBe('prefill who is the top scorer?');
+  });
+
+  it('does not duplicate earlier phrases when Chrome emits cumulative SpeechRecognitionResultList', () => {
+    const fake = new FakeRecognition();
+    const h = harness('');
+    expect(h.controller.start(fake)).toBe(true);
+    fake.final(0, 'Tell me about');
+    fake.final(1, "today's");
+    fake.final(2, 'moments');
+    expect(h.draft).toBe("Tell me about today's moments");
   });
 });

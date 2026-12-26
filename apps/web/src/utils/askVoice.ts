@@ -252,9 +252,8 @@ export class AskVoiceController {
     this.rebaseIfManuallyEdited();
 
     let interimChanged = false;
-    for (let offset = 0; offset < event.results.length; offset += 1) {
-      const index = event.resultIndex + offset;
-      const item = event.results[offset];
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const item = event.results[index];
       if (!item) continue;
       const transcript = (item.alternatives?.[0] ?? item[0])?.transcript ?? '';
       if (item.isFinal) {
