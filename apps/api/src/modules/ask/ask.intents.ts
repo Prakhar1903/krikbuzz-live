@@ -193,11 +193,15 @@ export function tryDeterministicInterpret(
     });
   }
 
-  // Top scorer
+  // Top scorer ("best batter" / "top batter" / "top better" / "highest run scorer" -> most runs)
   if (
-    /\b(who is the (top|highest) (run )?scorer|top scorer|highest (run )?scorer|who s scored the most|who has scored the most|sabse zyada runs? kisne)\b/.test(
+    !/\b(bowler|strike rate|economy|wickets?|which over|what over|partnership|required|needed)\b/.test(text) &&
+    (/\b(?:top|best|highest|leading) (?:(?:india s|indian|india|ind|australia s|australian|australia|aus) )*(?:run )?(?:scorer|scorers|batter|bater|batsman|batsmen|better)\b/.test(
       text,
-    )
+    ) ||
+      /\b(?:who (?:has |s )?scored (?:the )?(?:most|highest)(?: runs?)?|most runs scored|sabse zyada runs? kisne)\b/.test(
+        text,
+      ))
   ) {
     return makePlan({
       intent: 'TOP_SCORER',

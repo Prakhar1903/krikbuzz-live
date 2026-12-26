@@ -735,7 +735,9 @@ export function computeAskAnswer(
     case 'HIGHEST_STRIKE_RATE':
     case 'FIFTY_SCORERS':
     case 'HUNDRED_SCORERS': {
-      const scoped = selectInningsViews(allInnings, plan, state.currentInnings);
+      const scoped = selectInningsViews(allInnings, plan, state.currentInnings).filter(
+        (v) => plan.team === null || v.battingTeamId === plan.team,
+      );
       const eligible: Array<{ playerId: string; name: string; team: string; stats: BatterStats; innings: 1 | 2 }> = [];
       for (const view of scoped) {
         const tName = teamNameForId(snapshot, view.battingTeamId);
@@ -845,8 +847,8 @@ export function computeAskAnswer(
       if (plan.intent === 'TOP_SCORER') {
         answer =
           leaders.length === 1
-            ? `${first.name} leads the scoring with ${first.stats.runs} ${first.stats.runs === 1 ? 'run' : 'runs'} from ${first.stats.ballsFaced} ${first.stats.ballsFaced === 1 ? 'ball' : 'balls'}, including ${first.stats.fours} ${first.stats.fours === 1 ? 'four' : 'fours'} and ${first.stats.sixes} ${first.stats.sixes === 1 ? 'six' : 'sixes'}.`
-            : `${leaderNames} are tied as top scorers with ${first.stats.runs} ${first.stats.runs === 1 ? 'run' : 'runs'} each.`;
+            ? `${first.name} leads the scoring with ${first.stats.runs} ${first.stats.runs === 1 ? 'run' : 'runs'} from ${first.stats.ballsFaced} ${first.stats.ballsFaced === 1 ? 'ball' : 'balls'}, including ${first.stats.fours} ${first.stats.fours === 1 ? 'four' : 'fours'} and ${first.stats.sixes} ${first.stats.sixes === 1 ? 'six' : 'sixes'} (ranked by most runs).`
+            : `${leaderNames} are tied as top scorers with ${first.stats.runs} ${first.stats.runs === 1 ? 'run' : 'runs'} each (ranked by most runs).`;
       } else if (plan.intent === 'MOST_FOURS') {
         answer =
           leaders.length === 1

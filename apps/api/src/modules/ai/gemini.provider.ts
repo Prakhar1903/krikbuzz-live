@@ -92,11 +92,11 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
 
       const apiKey = options.apiKey?.trim();
       if (!apiKey) {
-        return { ok: false, reason: 'missing_api_key', durationMs: elapsed() };
+        return { ok: false, reason: 'missing_api_key', diagnosticCategory: 'missing_api_key', durationMs: elapsed() };
       }
 
       if (!SAFE_MODEL_REGEX.test(request.model)) {
-        return { ok: false, reason: 'invalid_model', durationMs: elapsed() };
+        return { ok: false, reason: 'invalid_model', diagnosticCategory: 'invalid_model', durationMs: elapsed() };
       }
 
       const url = `${GEMINI_API_BASE}/${encodeURIComponent(request.model)}:generateContent`;
@@ -139,6 +139,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
             return {
               ok: false,
               reason: 'rate_limited',
+              diagnosticCategory: 'rate_limited',
               statusCode: response.status,
               retryAfterMs: await quotaDelay(response),
               durationMs: elapsed(),
@@ -155,6 +156,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
             return {
               ok: false,
               reason: 'auth_error',
+              diagnosticCategory: 'auth_error',
               statusCode: response.status,
               durationMs: elapsed(),
             };
@@ -163,6 +165,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
             return {
               ok: false,
               reason: 'bad_request',
+              diagnosticCategory: 'bad_request',
               statusCode: response.status,
               durationMs: elapsed(),
             };
@@ -170,37 +173,57 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
           return {
             ok: false,
             reason: 'provider_error',
+            diagnosticCategory: response.status === 503 ? 'http_503' : 'provider_error',
             statusCode: response.status,
             durationMs: elapsed(),
           };
         }
 
-        const payload = (await response.json()) as GeminiGenerateContentResponse | null;
+        let payload: GeminiGenerateContentResponse | null = null;
+        try {
+          payload = (await response.json()) as GeminiGenerateContentResponse | null;
+        } catch (parseErr) {
+          const aborted =
+            controller.signal.aborted ||
+            (parseErr instanceof DOMException && (parseErr.name === 'TimeoutError' || parseErr.name === 'AbortError'));
+          if (aborted) throw parseErr;
+          return {
+            ok: false,
+            reason: 'empty_response',
+            diagnosticCategory: 'empty_response',
+            statusCode: response.status,
+            durationMs: elapsed(),
+          };
+        }
         if (!payload || typeof payload !== 'object') {
-          return { ok: false, reason: 'empty_response', durationMs: elapsed() };
+          return { ok: false, reason: 'empty_response', diagnosticCategory: 'empty_response', statusCode: response.status, durationMs: elapsed() };
         }
 
         if (payload.promptFeedback?.blockReason) {
           return {
             ok: false,
             reason: 'safety_blocked',
+            diagnosticCategory: 'safety_blocked',
+            statusCode: response.status,
             durationMs: elapsed(),
           };
         }
 
         const candidates = payload.candidates;
         if (!Array.isArray(candidates) || candidates.length !== 1) {
-          return { ok: false, reason: 'empty_response', durationMs: elapsed() };
+          return { ok: false, reason: 'empty_response', diagnosticCategory: 'empty_response', statusCode: response.status, durationMs: elapsed() };
         }
 
         const candidate = candidates[0];
-        if (!candidate) return { ok: false, reason: 'empty_response', durationMs: elapsed() };
+        if (!candidate) return { ok: false, reason: 'empty_response', diagnosticCategory: 'empty_response', statusCode: response.status, durationMs: elapsed() };
         const finishReason = candidate.finishReason;
         if (finishReason !== 'STOP') {
           if (finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT') {
             return {
               ok: false,
               reason: 'safety_blocked',
+              diagnosticCategory: 'safety_blocked',
+              statusCode: response.status,
               finishReason,
               durationMs: elapsed(),
             };
@@ -208,6 +231,8 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
           return {
             ok: false,
             reason: 'unsupported_finish_reason',
+            diagnosticCategory: 'unsupported_finish_reason',
+            statusCode: response.status,
             finishReason,
             durationMs: elapsed(),
           };
@@ -215,7 +240,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
 
         const parts = candidate.content?.parts;
         if (!Array.isArray(parts) || parts.length === 0) {
-          return { ok: false, reason: 'empty_response', durationMs: elapsed() };
+          return { ok: false, reason: 'empty_response', diagnosticCategory: 'empty_response', statusCode: response.status, durationMs: elapsed() };
         }
 
         // Only final text may classify a message. A thought, tool call or mixed
@@ -224,13 +249,13 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
           !part || typeof part.text !== 'string' ||
           Object.keys(part).some((key) => key !== 'text' && key !== 'thoughtSignature')
         )) {
-          return { ok: false, reason: 'empty_response', durationMs: elapsed() };
+          return { ok: false, reason: 'empty_response', diagnosticCategory: 'empty_response', statusCode: response.status, durationMs: elapsed() };
         }
 
         const text = parts.map((part) => part.text).join('').trim();
 
         if (!text) {
-          return { ok: false, reason: 'empty_response', durationMs: elapsed() };
+          return { ok: false, reason: 'empty_response', diagnosticCategory: 'empty_response', statusCode: response.status, durationMs: elapsed() };
         }
 
         return {
@@ -246,6 +271,7 @@ export function createGeminiProvider(options: GeminiProviderOptions): AiTextProv
         return {
           ok: false,
           reason: isTimeoutOrAbort ? 'timeout' : 'network_error',
+          diagnosticCategory: isTimeoutOrAbort ? 'timeout' : 'network_error',
           durationMs: elapsed(),
         };
       } finally {

@@ -1,8 +1,8 @@
 import pino from 'pino';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
-import type { AiTextProvider } from '../../src/modules/ai/ai.types.js';
+import { type AiTextProvider } from '../../src/modules/ai/index.js';
 import {
   createAskGeminiInterpreter,
   createAskService,
@@ -291,4 +291,121 @@ describe('Ask the Match — PostgreSQL & HTTP Integration', () => {
     }
     expect(foundChase && foundNewCycle).toBe(true);
   }, 30000);
+
+  it('answers natural TOP_SCORER variations and follow-ups with zero Gemini calls and logs sanitized diagnostics on 503', async () => {
+    const sim = createSimulatorService({
+      pool,
+      logger,
+      defaultSeed: 20261221,
+      intervalMs: 2500,
+      recoveryPolicy: 'fail',
+    });
+    for (let i = 0; i < 6; i += 1) {
+      await sim.advanceMatch('demo', { mode: 'manual' });
+    }
+
+    const generateSpy = vi.fn(async () => ({
+      ok: false as const,
+      reason: 'provider_error' as const,
+      diagnosticCategory: 'http_503' as const,
+      statusCode: 503,
+      durationMs: 12,
+    }));
+    const captureLogger = pino({ level: 'silent' });
+    const warnSpy = vi.spyOn(captureLogger, 'warn');
+
+    const askService = createAskService({
+      pool,
+      logger: captureLogger,
+      aiEnabled: true,
+      interpreter: createAskGeminiInterpreter({
+        provider: {
+          name: 'gemini',
+          generateStructuredJson: generateSpy,
+        },
+        model: 'gemini-3.5-flash-lite',
+        timeoutMs: 2000,
+        maxConcurrency: 2,
+        retryDelayMs: () => 5,
+      }),
+    });
+
+    const app = createApp({
+      config: createTestConfig({ askAiEnabled: true, askRateLimitGuest: 30 }),
+      pool,
+      logger: captureLogger,
+      simulatorService: sim,
+      askService,
+    });
+
+    for (const q of [
+      'Who is the best batter?',
+      'Best batsman',
+      'Top batter',
+      'Top batsman',
+      'Top better',
+      'Highest run scorer',
+      'Who scored the most runs?',
+      "Who is India's best batter?",
+    ]) {
+      const res = await request(app).post('/api/matches/demo/ask').send({ question: q }).expect(200);
+      expect(res.body.status).toBe('answered');
+      expect(res.body.intent).toBe('TOP_SCORER');
+      expect(res.body.interpretation).toBe('deterministic');
+      expect(res.body.answer).toContain('ranked by most runs');
+    }
+
+    // Second innings is empty during innings 1
+    const secondInn = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'Top batter in the second innings' })
+      .expect(200);
+    expect(secondInn.body.intent).toBe('TOP_SCORER');
+    expect(secondInn.body.answer).toContain('That innings has not started yet.');
+
+    // Best Australian batsman (team scope before Australia bats -> empty)
+    const ausRes = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'Best Australian batsman' })
+      .expect(200);
+    expect(ausRes.body.intent).toBe('TOP_SCORER');
+    expect(ausRes.body.answer).toContain('No matching batting innings is available for Australia.');
+
+    // Follow-up after Who is the best batter?
+    const bestRes = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'Who is the best batter?' })
+      .expect(200);
+    const followUp = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'What is his strike rate?', context: bestRes.body.context })
+      .expect(200);
+    expect(followUp.body.status).toBe('answered');
+    expect(followUp.body.intent).toBe('BATTER_STRIKE_RATE');
+    expect(followUp.body.interpretation).toBe('deterministic');
+
+    // Zero Gemini calls consumed for any of those deterministic questions/follow-ups!
+    expect(generateSpy).toHaveBeenCalledTimes(0);
+
+    // Unmatched question hits Gemini, retries once on 503, and logs sanitized diagnostics without secret/question
+    const rawSecretQuestion = 'Which fielder looks sharpest right now? user@example.com secretToken123';
+    const failRes = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: rawSecretQuestion })
+      .expect(200);
+    expect(failRes.body.status).toBe('unavailable');
+    expect(generateSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    const [warnPayload] = warnSpy.mock.calls[0]!;
+    expect(warnPayload).toMatchObject({
+      fallbackReason: 'provider_error',
+      diagnosticCategory: 'http_503',
+      statusCode: 503,
+      retryCount: 1,
+    });
+    const serializedLog = JSON.stringify(warnPayload);
+    expect(serializedLog).not.toContain('secretToken123');
+    expect(serializedLog).not.toContain('user@example.com');
+    expect(serializedLog).not.toContain('sharpest');
+  });
 });

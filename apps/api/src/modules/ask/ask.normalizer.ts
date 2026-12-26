@@ -65,8 +65,8 @@ export function normalizeQuestion(raw: string): NormalizedQuestion {
   const futurePrediction = FUTURE_PREDICTION_PATTERN.test(cleaned);
 
   let teamHint: TeamId | null = null;
-  const hasIndia = /\b(india|ind)\b/.test(lower);
-  const hasAustralia = /\b(australia|aus)\b/.test(lower);
+  const hasIndia = /\b(india|indian|ind)\b/.test(lower);
+  const hasAustralia = /\b(australia|australian|aus)\b/.test(lower);
   if (hasIndia && !hasAustralia) teamHint = 'india';
   if (hasAustralia && !hasIndia) teamHint = 'australia';
 

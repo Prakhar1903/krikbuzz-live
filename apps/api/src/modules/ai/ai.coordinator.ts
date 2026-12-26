@@ -174,6 +174,7 @@ export function createAiCoordinator(options: AiCoordinatorOptions = {}): AiCoord
         const blocked = (): StructuredGenerationResult => ({
           ok: false,
           reason: circuit.reason,
+          diagnosticCategory: 'circuit_open',
           retryAfterMs: Math.max(100, circuit.until - now()),
           durationMs: Math.max(0, now() - startedAt),
         });
@@ -191,6 +192,7 @@ export function createAiCoordinator(options: AiCoordinatorOptions = {}): AiCoord
             return {
               ok: false,
               reason: 'provider_error',
+              diagnosticCategory: 'queue_saturated',
               durationMs: Math.max(0, now() - startedAt),
             };
           }
@@ -200,6 +202,7 @@ export function createAiCoordinator(options: AiCoordinatorOptions = {}): AiCoord
             return {
               ok: false,
               reason: 'rate_limited',
+              diagnosticCategory: 'concurrency_saturated',
               retryAfterMs: 1500,
               durationMs: 0,
             };
@@ -216,6 +219,7 @@ export function createAiCoordinator(options: AiCoordinatorOptions = {}): AiCoord
             return {
               ok: false,
               reason: 'timeout',
+              diagnosticCategory: 'timeout',
               durationMs: waitedMs,
             };
           }
@@ -223,12 +227,31 @@ export function createAiCoordinator(options: AiCoordinatorOptions = {}): AiCoord
           // Recheck after waiting. A queued request must respect a new cooldown.
           if (circuit.until > now() || (!isProbe && circuit.until > 0)) return blocked();
           if (options.reserveRequest && !await options.reserveRequest(workload)) {
-            return { ok: false, reason: 'rate_limited', retryAfterMs: 60_000, durationMs: now() - startedAt };
+            return {
+              ok: false,
+              reason: 'rate_limited',
+              diagnosticCategory: 'budget_exhausted',
+              retryAfterMs: 60_000,
+              durationMs: now() - startedAt,
+            };
           }
+          // A database reservation can consume the remaining retry window.
+          // Keep the reservation conservative if the deadline has passed.
+          const elapsedMs = Math.max(0, now() - startedAt);
+          const providerMs = request.timeoutMs - elapsedMs;
+          if (providerMs <= 50) {
+            return {
+              ok: false,
+              reason: 'timeout',
+              diagnosticCategory: 'timeout',
+              durationMs: elapsedMs,
+            };
+          }
+          if (circuit.until > now() || (!isProbe && circuit.until > 0)) return blocked();
           totalRequests += 1;
           requestsByWorkload[workload] += 1;
           const adjustedRequest: StructuredGenerationRequest =
-            waitedMs > 0 ? { ...request, timeoutMs: remainingTimeout } : request;
+            elapsedMs > 0 ? { ...request, timeoutMs: providerMs } : request;
 
           const res = await provider.generateStructuredJson(adjustedRequest);
           // A separate in-flight request can extend Retry-After during the probe.
@@ -238,6 +261,7 @@ export function createAiCoordinator(options: AiCoordinatorOptions = {}): AiCoord
           const failure: StructuredGenerationResult = {
             ok: false,
             reason: 'network_error',
+            diagnosticCategory: 'network_error',
             durationMs: Math.max(0, now() - startedAt),
           };
           recordOutcome(circuit, failure, isProbe);

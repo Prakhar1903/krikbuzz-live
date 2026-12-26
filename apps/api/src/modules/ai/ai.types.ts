@@ -10,6 +10,25 @@ export interface StructuredGenerationRequest {
   readonly temperature?: number;
 }
 
+export type AiDiagnosticCategory =
+  | 'missing_api_key'
+  | 'invalid_model'
+  | 'timeout'
+  | 'network_error'
+  | 'http_503'
+  | 'provider_error'
+  | 'rate_limited'
+  | 'auth_error'
+  | 'bad_request'
+  | 'empty_response'
+  | 'safety_blocked'
+  | 'unsupported_finish_reason'
+  | 'invalid_output'
+  | 'budget_exhausted'
+  | 'circuit_open'
+  | 'queue_saturated'
+  | 'concurrency_saturated';
+
 export type StructuredGenerationResult =
   | {
       readonly ok: true;
@@ -31,6 +50,7 @@ export type StructuredGenerationResult =
         | 'empty_response'
         | 'safety_blocked'
         | 'unsupported_finish_reason';
+      readonly diagnosticCategory?: AiDiagnosticCategory;
       readonly statusCode?: number;
       readonly retryAfterMs?: number;
       readonly durationMs: number;

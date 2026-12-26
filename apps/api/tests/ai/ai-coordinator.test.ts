@@ -229,3 +229,25 @@ it('shares a long Gemini billing cooldown across features and probes after expir
   await Promise.all([ask.generateStructuredJson(makeOkRequest()), chat.generateStructuredJson(makeOkRequest())]);
   expect(calls).toBe(2);
 });
+
+it('charges reservation time against the Ask provider deadline', async () => {
+  let clock = 0;
+  const coordinator = createAiCoordinator({
+    now: () => clock,
+    reserveRequest: async () => { clock += 300; return true; },
+  });
+  const calls: number[] = [];
+  const ask = coordinator.wrapProvider({
+    name: 'gemini',
+    async generateStructuredJson(request) {
+      calls.push(request.timeoutMs);
+      return { ok: true, rawJsonText: '{}', durationMs: 1 };
+    },
+  }, 'ask');
+  await ask.generateStructuredJson(makeOkRequest(500));
+  expect(await ask.generateStructuredJson(makeOkRequest(250))).toMatchObject({
+    ok: false, reason: 'timeout',
+  });
+  expect(calls).toEqual([200]);
+  expect(coordinator.getMetrics().activeTotal).toBe(0);
+});

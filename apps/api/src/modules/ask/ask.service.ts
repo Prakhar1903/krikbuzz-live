@@ -81,6 +81,7 @@ export function createAskService(deps: AskServiceDeps): AskService {
     let plan = tryDeterministicInterpret(norm, params.context);
     let interpretation: AskInterpretationSource = 'deterministic';
     let providerDurationMs = 0;
+    let providerRetryCount = 0;
 
     if (!plan) {
       const cacheKey = !params.context ? `${params.matchId}:${norm.normalized}` : null;
@@ -99,6 +100,7 @@ export function createAskService(deps: AskServiceDeps): AskService {
           context: params.context,
         });
         providerDurationMs = aiResult.durationMs;
+        providerRetryCount = aiResult.retryCount ?? 0;
 
         if (aiResult.ok) {
           plan = aiResult.plan;
@@ -119,6 +121,9 @@ export function createAskService(deps: AskServiceDeps): AskService {
               requestId: params.requestId,
               matchId: params.matchId,
               fallbackReason: aiResult.reason,
+              ...(aiResult.diagnosticCategory ? { diagnosticCategory: aiResult.diagnosticCategory } : {}),
+              ...(aiResult.statusCode !== undefined ? { statusCode: aiResult.statusCode } : {}),
+              retryCount: providerRetryCount,
               providerDurationMs,
               durationMs: Math.round(performance.now() - startedAt),
             },
@@ -195,6 +200,7 @@ export function createAskService(deps: AskServiceDeps): AskService {
         asOfSeq: snapshot.asOfSeq,
         status: computed.status,
         providerDurationMs,
+        ...(providerRetryCount > 0 ? { retryCount: providerRetryCount } : {}),
         durationMs: Math.round(performance.now() - startedAt),
       },
       'Ask the Match answered',

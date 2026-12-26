@@ -1,6 +1,11 @@
 import pino from 'pino';
-import { describe, expect, it } from 'vitest';
-import type { AiTextProvider, StructuredGenerationRequest } from '../../src/modules/ai/ai.types.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createAiCoordinator,
+  createGeminiProvider,
+  type AiTextProvider,
+  type StructuredGenerationRequest,
+} from '../../src/modules/ai/index.js';
 import {
   calcEconomy,
   calcRunRate,
@@ -407,5 +412,277 @@ describe('Ask guardrails and scope', () => {
     expect(resolvePlayerQuery('Kulkar').kind).toBe('not_found');
     const plan = tryDeterministicInterpret(normalizeQuestion('Current score'))!;
     expect(computeAskAnswer(makeSnapshot({ matchState: null }), plan).status).toBe('unavailable');
+  });
+
+  it.each([
+    ['Who is the best batter?', 'MATCH', null, null],
+    ['BEST BATSMAN!!', 'MATCH', null, null],
+    ['top batter', 'MATCH', null, null],
+    ['Top batsman?', 'MATCH', null, null],
+    ['Top better', 'MATCH', null, null],
+    ['Highest run scorer', 'MATCH', null, null],
+    ['Who scored the most runs?', 'MATCH', null, null],
+    ["Who is India's best batter?", 'TEAM', 'india', null],
+    ['Best Australian batsman', 'TEAM', 'australia', null],
+    ['Top batter in the second innings', 'INNINGS', null, 2],
+  ] as const)(
+    'maps %s deterministically to TOP_SCORER with expected scope',
+    (question, scope, team, innings) => {
+      const plan = tryDeterministicInterpret(normalizeQuestion(question));
+      expect(plan).toMatchObject({
+        intent: 'TOP_SCORER',
+        scope,
+        team,
+        innings,
+      });
+    },
+  );
+
+  it('preserves unrelated intents and prevents broad fuzzy false positives', () => {
+    expect(tryDeterministicInterpret(normalizeQuestion('Who is the best player?'))?.intent).toBe('AMBIGUOUS');
+    expect(tryDeterministicInterpret(normalizeQuestion('Compare India best batter vs Australia'))).toBeNull();
+    expect(tryDeterministicInterpret(normalizeQuestion("Who is India's best bowler?")))?.toBeNull();
+    expect(tryDeterministicInterpret(normalizeQuestion('Who has the highest strike rate?')))?.toBeNull();
+    expect(tryDeterministicInterpret(normalizeQuestion('Which over had the most runs?'))?.intent).toBe('MOST_EXPENSIVE_OVER');
+  });
+
+  it('handles empty innings and makes most-runs interpretation explicit in TOP_SCORER answers', () => {
+    const emptyState = createInitialMatchState(DEMO_MATCH_CONFIG, 1);
+    const emptySnap = makeSnapshot({ matchState: emptyState, asOfSeq: 0 });
+    const emptyMatchRes = computeAskAnswer(emptySnap, {
+      intent: 'TOP_SCORER',
+      scope: 'MATCH',
+      team: null,
+      playerQuery: null,
+      secondPlayerQuery: null,
+      innings: null,
+      over: null,
+      window: null,
+    });
+    expect(emptyMatchRes.answer).toContain('No deliveries have been bowled');
+
+    const activeBase = createInitialMatchState(DEMO_MATCH_CONFIG, 1);
+    const activeFirst = {
+      ...activeBase,
+      currentInningsState: {
+        ...activeBase.currentInningsState,
+        battingStats: {
+          ...activeBase.currentInningsState.battingStats,
+          'IND-01': {
+            playerId: 'IND-01',
+            runs: 10,
+            ballsFaced: 6,
+            fours: 1,
+            sixes: 0,
+            isOut: false,
+            dismissalType: null,
+            dismissedByBowlerId: null,
+          },
+        },
+      },
+    };
+    const emptySecondInn = computeAskAnswer(makeSnapshot({ matchState: activeFirst, asOfSeq: 6 }), {
+      intent: 'TOP_SCORER',
+      scope: 'INNINGS',
+      team: null,
+      playerQuery: null,
+      secondPlayerQuery: null,
+      innings: 2,
+      over: null,
+      window: null,
+    });
+    expect(emptySecondInn.answer).toBe('That innings has not started yet.');
+
+    const baseState = createInitialMatchState(DEMO_MATCH_CONFIG, 1);
+    const state = {
+      ...baseState,
+      currentInningsState: {
+        ...baseState.currentInningsState,
+        battingStats: {
+          ...baseState.currentInningsState.battingStats,
+          'IND-01': {
+            playerId: 'IND-01',
+            runs: 34,
+            ballsFaced: 20,
+            fours: 4,
+            sixes: 1,
+            isOut: false,
+            dismissalType: null,
+            dismissedByBowlerId: null,
+          },
+        },
+      },
+    };
+    const res = computeAskAnswer(makeSnapshot({ matchState: state, asOfSeq: 20 }), {
+      intent: 'TOP_SCORER',
+      scope: 'MATCH',
+      team: null,
+      playerQuery: null,
+      secondPlayerQuery: null,
+      innings: null,
+      over: null,
+      window: null,
+    });
+    expect(res.answer).toContain('Aarav Kulkarni leads the scoring with 34 runs');
+    expect(res.answer).toContain('ranked by most runs');
+    expect(res.context).toMatchObject({ cycleNumber: 1, playerId: 'IND-01', innings: 1 });
+  });
+
+  it('retries exactly once on HTTP 503 via coordinator/budget and stops cleanly on second failure or low timeout', async () => {
+    let fetchCalls = 0;
+    let mode: 'recover' | 'always_503' | 'slow_503' = 'recover';
+    const rawProvider = createGeminiProvider({
+      apiKey: 'secret-test-key',
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        if (mode === 'slow_503') {
+          await new Promise((r) => setTimeout(r, 260));
+          return new Response('', { status: 503 });
+        }
+        if (mode === 'always_503' || fetchCalls === 1) {
+          return new Response('', { status: 503 });
+        }
+        return Response.json({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      intent: 'TOP_SCORER',
+                      scope: 'MATCH',
+                      team: null,
+                      player: null,
+                      secondPlayer: null,
+                      innings: null,
+                      over: null,
+                      window: null,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      },
+    });
+
+    let remainingBudget = 10;
+    const reserveRequest = vi.fn(async () => {
+      if (remainingBudget <= 0) return false;
+      remainingBudget -= 1;
+      return true;
+    });
+    const coordinator = createAiCoordinator({
+      failureThreshold: 3,
+      reserveRequest,
+    });
+    const wrapped = coordinator.wrapProvider(rawProvider, 'ask');
+
+    const interpreter = createAskGeminiInterpreter({
+      provider: wrapped,
+      model: 'gemini-3.5-flash-lite',
+      timeoutMs: 1200,
+      maxConcurrency: 2,
+      retryDelayMs: () => 5,
+    });
+
+    // 1. 503 -> retry -> 200 OK (2 attempts, 2 budget reservations)
+    const ok = await interpreter.interpret({ question: 'Which batter is leading?', rosterNames: [] });
+    expect(ok).toMatchObject({ ok: true, retryCount: 1, plan: { intent: 'TOP_SCORER' } });
+    expect(fetchCalls).toBe(2);
+    expect(reserveRequest).toHaveBeenCalledTimes(2);
+
+    // 2. 503 -> retry -> 503 (stops after 1 retry)
+    fetchCalls = 0;
+    mode = 'always_503';
+    const failed503 = await interpreter.interpret({ question: 'Which batter is leading?', rosterNames: [] });
+    expect(failed503).toMatchObject({
+      ok: false,
+      reason: 'provider_error',
+      diagnosticCategory: 'http_503',
+      statusCode: 503,
+      retryCount: 1,
+    });
+    expect(fetchCalls).toBe(2);
+
+    // 3. Budget exhausted on retry -> 1st attempt calls fetch, 2nd denied cleanly by budget
+    fetchCalls = 0;
+    remainingBudget = 1;
+    const coordinatorFresh = createAiCoordinator({ failureThreshold: 3, reserveRequest });
+    const budgetInt = createAskGeminiInterpreter({
+      provider: coordinatorFresh.wrapProvider(rawProvider, 'ask'),
+      model: 'gemini-3.5-flash-lite',
+      timeoutMs: 1200,
+      maxConcurrency: 2,
+      retryDelayMs: () => 5,
+    });
+    const budgetBlocked = await budgetInt.interpret({ question: 'Which batter is leading?', rosterNames: [] });
+    expect(budgetBlocked).toMatchObject({
+      ok: false,
+      reason: 'budget_exhausted',
+      diagnosticCategory: 'budget_exhausted',
+      retryCount: 1,
+    });
+    expect(fetchCalls).toBe(1);
+
+    // 4. Insufficient remaining timeout skips retry
+    fetchCalls = 0;
+    mode = 'slow_503';
+    const lowTimeoutInt = createAskGeminiInterpreter({
+      provider: createAiCoordinator({ failureThreshold: 3 }).wrapProvider(rawProvider, 'ask'),
+      model: 'gemini-3.5-flash-lite',
+      timeoutMs: 350,
+      maxConcurrency: 2,
+      retryDelayMs: () => 120,
+    });
+    const noRetryTimeout = await lowTimeoutInt.interpret({ question: 'Which batter is leading?', rosterNames: [] });
+    expect(noRetryTimeout).toMatchObject({
+      ok: false,
+      reason: 'provider_error',
+      diagnosticCategory: 'http_503',
+      statusCode: 503,
+      retryCount: 0,
+    });
+    expect(fetchCalls).toBe(1);
+  });
+
+  it('never retries HTTP 400, 401, 403, 429, timeout, network_error, safety_blocked, invalid_output, or AMBIGUOUS', async () => {
+    const cases: Array<{
+      label: string;
+      handler: () => Promise<Response>;
+      expected: Record<string, unknown>;
+    }> = [
+      { label: '400', handler: async () => new Response('', { status: 400 }), expected: { ok: false, reason: 'bad_request', statusCode: 400, retryCount: 0 } },
+      { label: '401', handler: async () => new Response('', { status: 401 }), expected: { ok: false, reason: 'auth_error', statusCode: 401, retryCount: 0 } },
+      { label: '403', handler: async () => new Response('', { status: 403 }), expected: { ok: false, reason: 'auth_error', statusCode: 403, retryCount: 0 } },
+      { label: '429', handler: async () => new Response('', { status: 429 }), expected: { ok: false, reason: 'rate_limited', statusCode: 429, retryCount: 0 } },
+      { label: 'network_error', handler: async () => Promise.reject(new Error('ECONNRESET')), expected: { ok: false, reason: 'network_error', diagnosticCategory: 'network_error', retryCount: 0 } },
+      { label: 'safety_blocked', handler: async () => Response.json({ promptFeedback: { blockReason: 'SAFETY' } }), expected: { ok: false, reason: 'safety_blocked', diagnosticCategory: 'safety_blocked', retryCount: 0 } },
+      { label: 'invalid_output', handler: async () => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{bad' }] } }] }), expected: { ok: false, reason: 'invalid_output', retryCount: 0 } },
+      { label: 'AMBIGUOUS', handler: async () => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ intent: 'AMBIGUOUS', scope: 'MATCH', team: null, player: null, secondPlayer: null, innings: null, over: null, window: null }) }] } }] }), expected: { ok: true, retryCount: 0, plan: { intent: 'AMBIGUOUS' } } },
+    ];
+
+    for (const item of cases) {
+      let calls = 0;
+      const provider = createGeminiProvider({
+        apiKey: 'key',
+        fetchImpl: async () => {
+          calls += 1;
+          return item.handler();
+        },
+      });
+      const interpreter = createAskGeminiInterpreter({
+        provider,
+        model: 'gemini-3.5-flash-lite',
+        timeoutMs: 1000,
+        maxConcurrency: 2,
+        retryDelayMs: () => 5,
+      });
+      const res = await interpreter.interpret({ question: 'Which batter is leading?', rosterNames: [] });
+      expect(res, item.label).toMatchObject(item.expected);
+      expect(calls, `${item.label} call count`).toBe(1);
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { normalizeQuestion } from './ask.normalizer.js';
 import { getAllMatchPlayers, resolvePlayerQuery } from './ask.statistics.js';
 import type { Logger } from 'pino';
-import type { AiTextProvider } from '../ai/ai.types.js';
+import type { AiDiagnosticCategory, AiTextProvider } from '../ai/ai.types.js';
 import { geminiAskPlanJsonSchema, geminiAskPlanSchema } from './ask.schemas.js';
 import type { AskContextHint, AskPlan } from './ask.types.js';
 
@@ -26,20 +26,39 @@ export interface AskGeminiInterpreterDeps {
   readonly timeoutMs: number;
   readonly maxConcurrency: number;
   readonly logger?: Logger;
+  readonly retryDelayMs?: () => number;
+  readonly sleep?: (ms: number) => Promise<void>;
 }
 
+export type GeminiInterpretFailureReason =
+  | 'disabled'
+  | 'missing_api_key'
+  | 'timeout'
+  | 'network_error'
+  | 'rate_limited'
+  | 'budget_exhausted'
+  | 'auth_error'
+  | 'bad_request'
+  | 'safety_blocked'
+  | 'circuit_open'
+  | 'queue_saturated'
+  | 'provider_error'
+  | 'invalid_output'
+  | 'concurrency_saturated';
+
 export type GeminiInterpretResult =
-  | { readonly ok: true; readonly plan: AskPlan; readonly durationMs: number }
+  | {
+      readonly ok: true;
+      readonly plan: AskPlan;
+      readonly durationMs: number;
+      readonly retryCount?: number;
+    }
   | {
       readonly ok: false;
-      readonly reason:
-        | 'disabled'
-        | 'missing_api_key'
-        | 'timeout'
-        | 'rate_limited'
-        | 'provider_error'
-        | 'invalid_output'
-        | 'concurrency_saturated';
+      readonly reason: GeminiInterpretFailureReason;
+      readonly diagnosticCategory?: AiDiagnosticCategory;
+      readonly statusCode?: number;
+      readonly retryCount?: number;
       readonly durationMs: number;
     };
 
@@ -55,6 +74,69 @@ const SUSPICIOUS_FIELD_REGEX = /https?:\/\/|<[^>]+>|;\s*(select|drop|insert|dele
 const PLAYER_PRONOUN_REGEX = /\b(he|she|him|his|her|their|they|them)\b/;
 const PLAYER_PRONOUN_FIELD_REGEX = /^(he|she|him|his|her|their|they|them)$/i;
 
+const MIN_RETRY_ATTEMPT_MS = 200;
+
+function defaultJitterDelayMs(): number {
+  return 120 + Math.round(Math.random() * 130);
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
+
+function mapFailureCategory(res: {
+  readonly reason: string;
+  readonly diagnosticCategory?: AiDiagnosticCategory;
+  readonly statusCode?: number;
+}): {
+  readonly reason: GeminiInterpretFailureReason;
+  readonly diagnosticCategory: AiDiagnosticCategory;
+} {
+  if (res.diagnosticCategory === 'budget_exhausted') {
+    return { reason: 'budget_exhausted', diagnosticCategory: 'budget_exhausted' };
+  }
+  if (res.diagnosticCategory === 'circuit_open') {
+    return { reason: 'circuit_open', diagnosticCategory: 'circuit_open' };
+  }
+  if (res.diagnosticCategory === 'queue_saturated') {
+    return { reason: 'queue_saturated', diagnosticCategory: 'queue_saturated' };
+  }
+  if (res.reason === 'missing_api_key' || res.reason === 'invalid_model') {
+    return {
+      reason: res.reason === 'missing_api_key' ? 'missing_api_key' : 'provider_error',
+      diagnosticCategory: res.reason,
+    };
+  }
+  if (res.reason === 'timeout') {
+    return { reason: 'timeout', diagnosticCategory: 'timeout' };
+  }
+  if (res.reason === 'network_error') {
+    return { reason: 'network_error', diagnosticCategory: 'network_error' };
+  }
+  if (res.reason === 'rate_limited') {
+    return { reason: 'rate_limited', diagnosticCategory: 'rate_limited' };
+  }
+  if (res.reason === 'auth_error') {
+    return { reason: 'auth_error', diagnosticCategory: 'auth_error' };
+  }
+  if (res.reason === 'bad_request') {
+    return { reason: 'bad_request', diagnosticCategory: 'bad_request' };
+  }
+  if (res.reason === 'safety_blocked') {
+    return { reason: 'safety_blocked', diagnosticCategory: 'safety_blocked' };
+  }
+  if (res.reason === 'empty_response' || res.reason === 'unsupported_finish_reason') {
+    return { reason: 'invalid_output', diagnosticCategory: res.reason };
+  }
+  return {
+    reason: 'provider_error',
+    diagnosticCategory: res.statusCode === 503 ? 'http_503' : (res.diagnosticCategory ?? 'provider_error'),
+  };
+}
+
 export function createAskGeminiInterpreter(
   deps: AskGeminiInterpreterDeps,
 ): AskGeminiInterpreter {
@@ -66,10 +148,22 @@ export function createAskGeminiInterpreter(
     readonly context?: AskContextHint;
   }): Promise<GeminiInterpretResult> {
     if (inFlight >= deps.maxConcurrency) {
-      return { ok: false, reason: 'concurrency_saturated', durationMs: 0 };
+      return {
+        ok: false,
+        reason: 'concurrency_saturated',
+        diagnosticCategory: 'concurrency_saturated',
+        retryCount: 0,
+        durationMs: 0,
+      };
     }
 
     inFlight += 1;
+    const startedAt = performance.now();
+    const deadlineMs = startedAt + deps.timeoutMs;
+    const delayFn = deps.retryDelayMs ?? defaultJitterDelayMs;
+    const sleepFn = deps.sleep ?? defaultSleep;
+    let retryCount = 0;
+
     try {
       const q = normalizeQuestion(params.question);
       const context = params.context;
@@ -90,47 +184,105 @@ export function createAskGeminiInterpreter(
         contextHint: contextualPlayer ? { playerId: contextualPlayer.id, name: contextualPlayer.name } : null,
       });
 
-      const res = await deps.provider.generateStructuredJson({
+      const genRequest = {
         model: deps.model,
         systemInstruction: ASK_SYSTEM_INSTRUCTION,
         userText,
         responseJsonSchema: geminiAskPlanJsonSchema,
-        timeoutMs: deps.timeoutMs,
         temperature: 0,
         maxOutputTokens: 768,
+      };
+
+      let res = await deps.provider.generateStructuredJson({
+        ...genRequest,
+        timeoutMs: deps.timeoutMs,
       });
 
+      // Retry at most once for a confirmed upstream HTTP 503 when sufficient timeout remains.
+      const isConfirmed503 =
+        !res.ok &&
+        res.reason === 'provider_error' &&
+        res.statusCode === 503 &&
+        res.diagnosticCategory !== 'circuit_open' &&
+        res.diagnosticCategory !== 'queue_saturated';
+
+      if (isConfirmed503) {
+        const delayMs = Math.max(0, Math.min(500, Math.round(delayFn())));
+        const remainingBeforeSleep = Math.floor(deadlineMs - performance.now());
+        if (remainingBeforeSleep > delayMs + MIN_RETRY_ATTEMPT_MS) {
+          if (delayMs > 0) {
+            await sleepFn(delayMs);
+          }
+          const retryTimeoutMs = Math.floor(deadlineMs - performance.now());
+          if (retryTimeoutMs >= MIN_RETRY_ATTEMPT_MS) {
+            retryCount = 1;
+            res = await deps.provider.generateStructuredJson({
+              ...genRequest,
+              timeoutMs: retryTimeoutMs,
+            });
+          }
+        }
+      }
+
+      const elapsedMs = () => {
+        const wall = Math.round(performance.now() - startedAt);
+        return wall > 0 ? wall : res.durationMs;
+      };
+
       if (!res.ok) {
-        if (res.reason === 'missing_api_key') {
-          return { ok: false, reason: 'missing_api_key', durationMs: res.durationMs };
-        }
-        if (res.reason === 'timeout') {
-          return { ok: false, reason: 'timeout', durationMs: res.durationMs };
-        }
-        if (res.reason === 'rate_limited') {
-          return { ok: false, reason: 'rate_limited', durationMs: res.durationMs };
-        }
-        return { ok: false, reason: 'provider_error', durationMs: res.durationMs };
+        const mapped = mapFailureCategory(res);
+        return {
+          ok: false,
+          reason: mapped.reason,
+          diagnosticCategory: mapped.diagnosticCategory,
+          ...(res.statusCode !== undefined ? { statusCode: res.statusCode } : {}),
+          retryCount,
+          durationMs: retryCount > 0 ? elapsedMs() : res.durationMs,
+        };
       }
 
       let parsedJson: unknown;
       try {
         parsedJson = JSON.parse(res.rawJsonText);
       } catch {
-        return { ok: false, reason: 'invalid_output', durationMs: res.durationMs };
+        return {
+          ok: false,
+          reason: 'invalid_output',
+          diagnosticCategory: 'invalid_output',
+          retryCount,
+          durationMs: retryCount > 0 ? elapsedMs() : res.durationMs,
+        };
       }
 
       const validated = geminiAskPlanSchema.safeParse(parsedJson);
       if (!validated.success) {
-        return { ok: false, reason: 'invalid_output', durationMs: res.durationMs };
+        return {
+          ok: false,
+          reason: 'invalid_output',
+          diagnosticCategory: 'invalid_output',
+          retryCount,
+          durationMs: retryCount > 0 ? elapsedMs() : res.durationMs,
+        };
       }
 
       const d = validated.data;
       if (d.intent === 'UNSUPPORTED' || d.intent === 'AMBIGUOUS') {
-        return { ok: true, durationMs: res.durationMs, plan: {
-          intent: d.intent, scope: 'MATCH', team: null, playerQuery: null, secondPlayerQuery: null,
-          innings: null, over: null, window: null, unsupportedReason: null,
-        } };
+        return {
+          ok: true,
+          durationMs: retryCount > 0 ? elapsedMs() : res.durationMs,
+          retryCount,
+          plan: {
+            intent: d.intent,
+            scope: 'MATCH',
+            team: null,
+            playerQuery: null,
+            secondPlayerQuery: null,
+            innings: null,
+            over: null,
+            window: null,
+            unsupportedReason: null,
+          },
+        };
       }
       const comparison = d.intent === 'COMPARE_BATTERS' || d.intent === 'COMPARE_BOWLERS';
       const playerIntent = comparison || /^(BATTER_|BOWLER_)/.test(d.intent);
@@ -172,12 +324,19 @@ export function createAskGeminiInterpreter(
         (d.window !== null && !q.tokens.includes(String(d.window))) ||
         (d.intent === 'WICKETS_IN_LAST_OVERS' && (d.window ?? 0) > 20)
       ) {
-        return { ok: false, reason: 'invalid_output', durationMs: res.durationMs };
+        return {
+          ok: false,
+          reason: 'invalid_output',
+          diagnosticCategory: 'invalid_output',
+          retryCount,
+          durationMs: retryCount > 0 ? elapsedMs() : res.durationMs,
+        };
       }
 
       return {
         ok: true,
-        durationMs: res.durationMs,
+        durationMs: retryCount > 0 ? elapsedMs() : res.durationMs,
+        retryCount,
         plan: {
           intent: d.intent,
           scope: q.normalized.includes('this innings') ? 'INNINGS' : d.scope,
