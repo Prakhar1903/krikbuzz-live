@@ -4,14 +4,22 @@ A mobile-first cricket match centre for a continuously simulated India–Austral
 
 **[Open the live match](https://krikbuzz-api-production.up.railway.app)** · [Architecture](ARCHITECTURE.md) · [Database](docs/database.md) · [Technical walkthrough](docs/assessment-walkthrough.md)
 
-## Try the demo
+## Explore the match
 
-1. Open **Live** and watch the score, strike, run rate and ball-by-ball feed change. The simulator targets one delivery every 2.5 seconds.
-2. Open **Analytics** to filter the wagon wheel and pitch map, or replay a simulated delivery in 3D.
-3. Ask **“Who is the top scorer?”** and follow up with **“What is his strike rate?”** Compare the answer with the scorecard.
-4. Create a fan account to join chat and predict the next over. An exact bucket earns 10 points and an adjacent bucket earns 3.
+| What to try | Where to find it |
+| --- | --- |
+| Follow the chase | [Live](https://krikbuzz-api-production.up.railway.app/) shows the score, current over and partnership. Focus mode hides secondary panels. Scroll back in commentary and use **Jump to live** to catch up. |
+| Compare players | Open a name in the [scorecard](https://krikbuzz-api-production.up.railway.app/?tab=scorecard) to compare current figures and form across recent simulated matches. |
+| Find the turning point | In [Trends](https://krikbuzz-api-production.up.railway.app/?tab=analytics&view=trends), inspect a delivery, compare cumulative scores and see how the win estimate changed. |
+| Replay a delivery | Open the [3D stadium](https://krikbuzz-api-production.up.railway.app/?tab=analytics&view=stadium), select **Replay**, then try the bowler’s view and half speed. The live match continues while you watch. |
+| Check an answer | Ask [“Who is the top scorer?”](https://krikbuzz-api-production.up.railway.app/?tab=ask) and follow up with “What is his strike rate?” Compare the evidence with the scorecard. |
+| Join the crowd | Sign in to chat or [predict the next over](https://krikbuzz-api-production.up.railway.app/?tab=predictions). An exact bucket earns 10 points and an adjacent bucket earns 3. Open **More → Leaderboard** for standings or **Account** for achievements. |
 
-The match, players and tracking data are simulated. Offline scorecards show a saved snapshot. Voice input and wicket notifications depend on browser support, permissions and server configuration.
+The simulator targets one delivery every 2.5 seconds. The teams play repeated T20 matches with fictional players. Tracking, trajectories and win estimates are simulations. Estimates describe the current game state and carry no betting or forecasting guarantee.
+
+### On a phone
+
+Use **Card** for the scorecard and **Stats** for analytics. The compact scoreboard keeps the chase and last six deliveries visible while you browse. After an online visit, the offline view shows a dated, read-only scorecard until connectivity returns. Voice input and wicket alerts require browser support and permission. Devices without WebGL 2 get a 2D ground.
 
 ## Run locally
 
@@ -60,6 +68,8 @@ Use `Authorization: Bearer <token>` for protected requests. Replace `:id` with `
 | `GET /api/auth/me` | Signed in | Current user |
 | `GET /api/matches` | Public | Current scores and sequence numbers |
 | `GET /api/matches/:id/scorecard` | Public | Innings and player statistics |
+| `GET /api/matches/:id/players/:playerId?limit=5` | Public | Current figures and recent completed cycles. Choose 5 or 10. |
+| `GET /api/matches/:id/achievements` | Signed in | Personal prediction progress, streaks and earned achievements |
 | `GET /api/matches/:id/balls?since=42` | Public | All deliveries after sequence 42, in order |
 | `GET /api/matches/:id/predictions` | Optional token | Current prediction window |
 | `POST /api/matches/:id/predictions` | Signed in | `{ innings, over, bucket }` with zero-based over and bucket `0-5`, `6-10` or `11+` |
@@ -96,7 +106,7 @@ Tests reset the database named by `TEST_DATABASE_URL`. Use a dedicated local dat
 | `node --import tsx scripts/benchmark/rehearse-restore.ts` | Rehearse a 100,000-ball backup, restore and replay with local PostgreSQL tools |
 | `node scripts/live-railway-check.mjs` | Check the public API and replay-to-live handoff in read-only mode |
 
-The 26 December 2026 release checks passed 407 API tests and 213 web tests. The [walkthrough](docs/assessment-walkthrough.md) explains how the live 50-client test was measured and where timing uncertainty remains.
+For browser checks, open the live demo on desktop and mobile, interrupt the connection, then compare the recovered score with the latest scorecard. The [walkthrough](docs/assessment-walkthrough.md) explains how the live 50-client test was measured and where timing uncertainty remains.
 
 ## Deployment
 

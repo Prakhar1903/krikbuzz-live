@@ -60,6 +60,20 @@ The default stream carries ball frames. Clients can request `updates=predictions
 - **Chat.** The server limits each fan to five attempts in ten seconds. Moderation blocks abuse with HTTP 422. If moderation is unavailable, the server returns 503. Only committed messages reach subscribers.
 - **Identity.** Signup assigns the fan role. Argon2id hashes passwords with bounded concurrency to limit memory use. Bearer tokens identify users and the server checks the stored role for privileged actions. Client logout clears the local token. An already copied token can remain valid until expiry.
 
+## Player profiles, achievements and trends
+
+The [player query](apps/api/src/modules/players/players.queries.ts) reads the active runtime snapshot and the last five or ten completed cycles in one read-only, repeatable-read transaction. It skips aborted cycles. A profile shows the sampled demo history separately from current figures. Comparing two players uses the same public profile contract.
+
+The [achievements route](apps/api/src/modules/achievements/achievements.routes.ts) takes the fan ID from the authenticated request. It orders that fan’s prediction history by cycle, innings and over, then derives counts, streaks and milestones. The response is private and uncached. No additional badge writer runs during delivery settlement.
+
+[Trends](apps/web/src/components/matches/TrendsPanel.tsx) uses ordered deliveries to draw runs per over, cumulative scores and partnerships. The [win estimate](apps/web/src/utils/winProbability.ts) is a versioned client-side calculation based on the innings, runs, wickets, legal balls and target. A confirmed result takes precedence. The estimate has no role in settlement, match simulation or the official score.
+
+## Browser rendering and offline recovery
+
+- **Live view.** The compact score and full scoreboard read the same match state. Commentary starts with up to 20 deliveries. Scrolling into history holds the reading position while the live cursor advances. Jump to live releases that view. Local preferences store focus mode, scoreboard layout and commentary filter separately from connection state.
+- **Stadium.** The browser checks WebGL 2 before importing the canvas, React Three Fiber and Three.js. The renderer requests frames during delivery playback or camera movement and stops when hidden or offscreen. Replay holds a selected delivery while the live stream advances. Returning to live uses the current state. Reduced motion offers static replay and unsupported graphics fall back to a 2D ground.
+- **Offline scorecard.** The [build plugin](apps/web/sw-preload.ts) follows static imports of the application entry and full scorecard. The [service worker](apps/web/sw/sw.js) tries the network first for the home document and caches versioned assets. The saved scorecard is read-only and never supplies the reconnect cursor. Authentication responses and private API traffic stay outside the shell cache.
+
 ## AI boundaries
 
 | Feature | Model decision | Server responsibility |
