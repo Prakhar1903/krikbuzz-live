@@ -20,6 +20,24 @@ flowchart LR
   API <-->|Moderation and question interpretation| Gemini
 ```
 
+## Data model
+
+The [database guide](docs/database.md) covers the schema. Three identifiers explain how the looping demo stays consistent.
+
+- **Match and sequence.** `matches.last_seq` identifies the latest committed delivery. A ball belongs to a match and has a sequence that continues across innings and demo restarts. Two wides can have the same displayed ball number, so replay uses the sequence.
+- **Cycle, innings and over.** Each simulated contest has its own cycle. Predictions include this scope and the fan ID so a pick for over 4 cannot settle against over 4 of the next contest.
+- **User identity.** A bearer token identifies a stored user. Chat authorship, predictions and personal achievements use that identity. A player in the simulated scorecard has a separate player ID.
+
+## Engineering trade-offs
+
+| Decision | Benefit | Cost and mitigation |
+| --- | --- | --- |
+| Keep a runtime snapshot and an ordered ball history | The scoreboard can load current state quickly while reconnecting fans recover individual deliveries. | Both representations must agree, so one transaction updates them. History grows continuously. Monitor volume usage and test any archive against full replay before retiring rows. |
+| Run one WebSocket hub | One process can share a match read across many viewers without a broker. | A restart disconnects every viewer. Clients resume from their cursors. Scaling to multiple hubs requires cross-instance notifications. |
+| Publish scores before commentary | Model latency cannot hold up delivery publication. | A line can arrive after the next ball. The client associates it with the original delivery and tracks a separate commentary cursor. |
+| Constrain AI to verified facts | Phrase selection and validated question plans keep scoring arithmetic on the server. | Language can repeat and some questions cannot be answered. The UI labels fallback commentary and unsupported questions receive a refusal or clarification. |
+| Require moderation before chat publication | An unavailable classifier cannot let unchecked messages through. | Chat can return HTTP 503 during a provider outage. The live score stream continues independently. |
+
 ## From a delivery to a screen
 
 1. The [scheduler](apps/api/src/modules/simulator/simulator.scheduler.ts) starts a due tick. Scheduled writes use a row lock with `SKIP LOCKED` so a second worker can skip a busy match. An authorized manual delivery waits for the lock.

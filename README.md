@@ -4,6 +4,27 @@ A mobile-first cricket match centre for a continuously simulated India–Austral
 
 **[Open the live match](https://krikbuzz-api-production.up.railway.app)** · [Architecture](ARCHITECTURE.md) · [Database](docs/database.md) · [Technical walkthrough](docs/assessment-walkthrough.md)
 
+## Test logins
+
+- **Guest:** Open the [live match](https://krikbuzz-api-production.up.railway.app/) in a private window. Watch the score advance, open a player profile or replay a delivery without signing in.
+- **Fan:** [Create a fan account](https://krikbuzz-api-production.up.railway.app/signup) with a display name, a unique email and a new password (8–128 characters). Sign out and [sign back in](https://krikbuzz-api-production.up.railway.app/login) with those credentials. Predict the next open over, then check your result and leaderboard points after it ends. Each tester gets independent history.
+- **Administrator (local only):** Follow [Run locally](#run-locally) with a separate admin email. Sign in at [local login](http://localhost:5173/login) and open the [admin page](http://localhost:5173/admin). A fan token should receive HTTP 403 from `GET /api/admin/status`. No shared production credentials are published.
+
+## Feature status
+
+| Requirement | Status | What to verify |
+| --- | --- | --- |
+| M1 · Authentication | Implemented | Fan signup, bearer login and server-side admin checks |
+| M2 · Live scoring | Implemented | Stored deliveries, legal-ball overs, wickets and run rate |
+| M3 · Realtime | Implemented | Disconnect and reconnect with the last sequence to replay missed balls before live updates |
+| M4 · Predictions | Implemented | One prediction per fan per over, locking, settlement and live rankings |
+| M5 · Fan chat | Implemented | Five attempts per ten seconds, moderation and HTTP 422 for blocked messages |
+| M6 · Commentary and Ask | Implemented with fallbacks | Compare a commentary line or answer with the scorecard. See the [AI usage log](#ai-usage-log) for limitations. |
+| M7 · Product quality | Implemented | Mobile layout, keyboard navigation, focus mode and loading, empty and error states |
+| G1 · Two WebSocket hubs with Redis | Future work | The deployed service runs one hub |
+| G2 · Innings recap | Implemented with fallback | Open Recap after an innings ends to see three highlights |
+| Bonus · Offline, push and voice | Browser-dependent | Save a scorecard, enable wicket alerts or dictate a question on a supported device |
+
 ## Explore the match
 
 | What to try | Where to find it |
@@ -40,9 +61,19 @@ npm run db:deploy
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173). Vite proxies the API and WebSocket traffic to Express on port 4000. The database setup applies migrations and seeds the `demo` match. To create an administrator, set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` before running `npm run db:deploy`. Public signups always create fans.
+Open [localhost:5173](http://localhost:5173). Vite proxies the API and WebSocket traffic to Express on port 4000. The database setup applies migrations and seeds the `demo` match. For local admin testing, set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` before running `npm run db:deploy`. Use an address that has never signed up as a fan. The seed refuses to promote an existing fan. Public signups always create fans.
 
-### Optional AI services
+## AI usage log
+
+### Development assistance
+
+| Stage | AI assistance | Verification |
+| --- | --- | --- |
+| Planning and implementation | ChatGPT, Codex and Antigravity helped break down the brief, draft code and tests, and refine the match UI. | Checked API contracts, ran automated tests and exercised desktop and mobile layouts in Chrome. |
+| Realtime debugging | Coding assistants helped identify historical replay frames counted as live traffic during connection setup. | Retested with 50 clients connected at the live edge. The 27 December 2026 run received 2,500 ordered frames with a maximum observed delay of 760 ms from stored creation time to receipt. This is one sample, not a latency guarantee. |
+| Commentary design | Compared generation approaches and refined Granite prompts to select compatible phrases in pairs. | Compared output against stored deliveries and reconciled token counts with the application budget. Provider failures can still produce fallback lines. |
+
+### Runtime AI services
 
 The simulator and live scores work without provider credentials. Keep secrets in the server environment. See [.env.example](.env.example) for timeouts, budgets and feature flags.
 
