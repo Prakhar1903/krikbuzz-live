@@ -1012,7 +1012,7 @@ export function PitchMapPanel({
                   onClick={() =>
                     setOutcomeFilter((current) => (current === value ? 'all' : value))
                   }
-                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-2 text-[11.5px] font-semibold text-slate-200 hover:bg-white/10 aria-pressed:bg-[#c5f64a] aria-pressed:text-[#0b192b]"
+                  className="flex min-h-11 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-2 text-[11.5px] font-semibold text-slate-200 hover:bg-white/10 aria-pressed:bg-[#c5f64a] aria-pressed:text-[#0b192b]"
                 >
                   {shape !== 'none' && (
                     <i

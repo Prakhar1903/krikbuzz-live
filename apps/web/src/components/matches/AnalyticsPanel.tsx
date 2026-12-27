@@ -1,6 +1,6 @@
 import { lazyPanel } from '../../utils/lazyPanel';
 import type { LiveScoreOverlay } from '../../utils/liveMatchReducer';
-import { Activity, Crosshair, Target, Box } from 'lucide-react';
+import { Activity, Crosshair, Target, Box, TrendingUp } from 'lucide-react';
 import { Suspense, useId } from 'react';
 import { useCycleWagonHistory } from '../../hooks/useCycleWagonHistory';
 import type {
@@ -10,16 +10,20 @@ import type {
   ScorecardInningsView,
   ScorecardResponse,
 } from '../../types/liveMatch';
-import { PitchMapPanel } from './PitchMapPanel';
+
 import { WagonWheelPanel } from './WagonWheelPanel';
 
+const TrendsPanel = lazyPanel(() => import('./TrendsPanel').then((m) => ({ default: m.TrendsPanel })));
+const PitchMapPanel = lazyPanel(() =>
+  import('./PitchMapPanel').then((m) => ({ default: m.PitchMapPanel })),
+);
 const StadiumView = lazyPanel(() => import('./StadiumView'));
 
 const TrajectoryPanel = lazyPanel(() =>
   import('./TrajectoryPanel').then((module) => ({ default: module.TrajectoryPanel })),
 );
 
-export type AnalyticsView = 'wagon' | 'pitch' | 'trajectory' | 'stadium';
+export type AnalyticsView = 'wagon' | 'pitch' | 'trajectory' | 'trends' | 'stadium';
 
 export interface AnalyticsPanelProps {
   readonly liveOverlay: LiveScoreOverlay | null;
@@ -80,7 +84,7 @@ export function AnalyticsPanel({
   return (
     <section className="space-y-3 py-3 sm:space-y-4 sm:py-4" aria-labelledby={titleId}>
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <div className="contents sm:flex sm:items-center sm:gap-3.5">
+        <div className="contents lg:flex lg:items-center lg:gap-3.5">
           <h2
             id={titleId}
             className="font-display text-[25px] font-bold leading-tight text-[var(--text-primary)] sm:text-[30px]"
@@ -91,13 +95,13 @@ export function AnalyticsPanel({
           <div
             role="group"
             aria-label="Analytics view"
-            className="order-last grid w-full grid-cols-4 items-center rounded-xl border sm:order-none sm:flex sm:w-auto border-[var(--border)] bg-[var(--surface)] p-0.5"
+            className="order-last grid grid-cols-5 w-full max-lg:[&>button]:flex-col max-lg:[&>button]:gap-1 max-lg:[&>button]:px-0 max-lg:[&>button]:text-[10px] lg:flex lg:max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:order-none lg:w-auto"
           >
             <button
               type="button"
               aria-pressed={activeView === 'wagon'}
               onClick={() => onSelectView('wagon')}
-              className="flex min-h-11 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-[9px] px-1 text-[11px] sm:flex-row sm:gap-1.5 sm:text-xs font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
+              className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-[11.5px] font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
             >
               <Crosshair size={14} aria-hidden="true" />
               <span>Wagon wheel</span>
@@ -106,7 +110,7 @@ export function AnalyticsPanel({
               type="button"
               aria-pressed={activeView === 'pitch'}
               onClick={() => onSelectView('pitch')}
-              className="flex min-h-11 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-[9px] px-1 text-[11px] sm:flex-row sm:gap-1.5 sm:text-xs font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
+              className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-[11.5px] font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
             >
               <Target size={14} aria-hidden="true" />
               <span>Pitch map</span>
@@ -115,16 +119,25 @@ export function AnalyticsPanel({
               type="button"
               aria-pressed={activeView === 'trajectory'}
               onClick={() => onSelectView('trajectory')}
-              className="flex min-h-11 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-[9px] px-1 text-[11px] sm:flex-row sm:gap-1.5 sm:text-xs font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
+              className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-[11.5px] font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
             >
               <Activity size={14} aria-hidden="true" />
               <span>Trajectory</span>
             </button>
             <button
               type="button"
+              aria-pressed={activeView === 'trends'}
+              onClick={() => onSelectView('trends')}
+              className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-[11.5px] font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
+            >
+              <TrendingUp size={14} aria-hidden="true" />
+              <span>Trends</span>
+            </button>
+            <button
+              type="button"
               aria-pressed={activeView === 'stadium'}
               onClick={() => onSelectView('stadium')}
-              className="flex min-h-11 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-[9px] px-1 text-[11px] sm:flex-row sm:gap-1.5 sm:text-xs font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
+              className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-[11.5px] font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] aria-pressed:bg-[var(--primary-soft)] aria-pressed:text-[var(--primary)] aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-[var(--primary)] sm:px-3.5 sm:text-[13px]"
             >
               <Box size={14} aria-hidden="true" />
               <span>Stadium</span>
@@ -200,19 +213,27 @@ export function AnalyticsPanel({
       </div>
 
       <div hidden={activeView !== 'pitch'} aria-hidden={activeView !== 'pitch'}>
-        <PitchMapPanel
-          history={history}
-          liveDeliveries={liveDeliveries}
-          lastAnimatedSeq={lastAnimatedSeq}
-          playerNamesById={playerNamesById}
-          currentInningsNumber={currentInningsNumber}
-          currentBattingTeam={currentBattingTeam}
-          completedInnings={completedInnings}
-          currentInnings={currentInnings}
-          isActive={activeView === 'pitch'}
-          visibleSeq={visibleSeq}
-          scorecardLatestSeq={scorecardLatestSeq}
-        />
+        <Suspense
+          fallback={
+            <div className="surface-card p-6" role="status">
+              Loading analysis…
+            </div>
+          }
+        >
+          <PitchMapPanel
+            history={history}
+            liveDeliveries={liveDeliveries}
+            lastAnimatedSeq={lastAnimatedSeq}
+            playerNamesById={playerNamesById}
+            currentInningsNumber={currentInningsNumber}
+            currentBattingTeam={currentBattingTeam}
+            completedInnings={completedInnings}
+            currentInnings={currentInnings}
+            isActive={activeView === 'pitch'}
+            visibleSeq={visibleSeq}
+            scorecardLatestSeq={scorecardLatestSeq}
+          />
+        </Suspense>
       </div>
 
       {activeView === 'trajectory' && (
@@ -236,9 +257,36 @@ export function AnalyticsPanel({
           />
         </Suspense>
       )}
+      {activeView === 'trends' && (
+        <Suspense
+          fallback={
+            <div className="surface-card p-6" role="status">
+              Loading analysis…
+            </div>
+          }
+        >
+          <TrendsPanel
+            key={cycleId}
+            overlay={liveOverlay}
+            history={history}
+            teamA={scorecard.match.teamA}
+            teamB={scorecard.match.teamB}
+            currentInningsNumber={currentInningsNumber}
+            currentBattingTeam={currentBattingTeam}
+            currentInnings={currentInnings}
+            completedInnings={completedInnings}
+            playerNamesById={playerNamesById}
+            visibleSeq={visibleSeq}
+            result={scorecard.result}
+            matchStatus={scorecard.match.status}
+          />
+        </Suspense>
+      )}
       {activeView === 'stadium' && (
         <Suspense fallback={<p role="status">Loading stadium…</p>}>
           <StadiumView
+            cycleBalls={history.balls}
+            playerNames={playerNamesById}
             liveOverlay={liveOverlay}
             matchId={matchId}
             lastAnimatedSeq={lastAnimatedSeq}
