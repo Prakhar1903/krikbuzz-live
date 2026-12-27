@@ -1,7 +1,7 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { AuthLayout } from '../components/auth/AuthLayout';
+import { AuthLayout, useAuthEntranceControls } from '../components/auth/AuthLayout';
 import { PasswordField } from '../components/auth/PasswordField';
 import { Button } from '../components/common/Button';
 import { FormField } from '../components/common/FormField';
@@ -12,6 +12,7 @@ import { validateLoginForm, type FieldErrors, type LoginFormValues } from '../ut
 
 export function LoginPage() {
   const { isAuthenticated, status, login, sessionNotice, clearSessionNotice } = useAuth();
+  const { setIlluminated } = useAuthEntranceControls();
   const [searchParams] = useSearchParams();
   const redirectTarget = getSafeRedirectPath(searchParams.get('next'), '/');
 
@@ -20,9 +21,15 @@ export function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<LoginFormValues>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [signedInSuccess, setSignedInSuccess] = useState(false);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setIlluminated(submitting || signedInSuccess);
+    return () => setIlluminated(false);
+  }, [submitting, signedInSuccess, setIlluminated]);
 
   if (status === 'authenticated' && isAuthenticated) {
     return <Navigate to={redirectTarget} replace />;
@@ -50,6 +57,7 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login({ email: email.trim(), password });
+      setSignedInSuccess(true);
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.kind === 'rate_limited') {
@@ -73,8 +81,9 @@ export function LoginPage() {
 
   return (
     <AuthLayout
-      title="Sign in"
-      subtitle="Access your Krikbuzz Live account."
+      mode="login"
+      title="Welcome back, skipper."
+      subtitle="Your match is already underway."
       footer={
         <>
           New to Krikbuzz Live?{' '}
@@ -84,17 +93,27 @@ export function LoginPage() {
                 ? `/signup?next=${encodeURIComponent(searchParams.get('next') ?? '')}`
                 : '/signup'
             }
-            className="font-semibold text-[var(--primary)] hover:underline"
+            className="inline-flex min-h-11 items-center font-semibold text-[var(--primary)] hover:underline"
           >
-            Create an account
+            Join the stands
           </Link>
         </>
       }
     >
+      {signedInSuccess && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 flex items-start gap-2.5 rounded-[10px] border border-[var(--success-border)] bg-[var(--success-soft)] px-3.5 py-2.5 text-[13.5px] font-medium text-[var(--success)]"
+        >
+          <CheckCircle2 size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span>Signed in — entering Match Centre…</span>
+        </div>
+      )}
       {sessionNotice && !formError && (
         <div
           role="status"
-          className="mb-5 flex items-start gap-2.5 rounded-[10px] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-3 text-[13.5px] font-medium text-[var(--warning)]"
+          className="mb-4 flex items-start gap-2.5 rounded-[10px] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2.5 text-[13.5px] font-medium text-[var(--warning)]"
         >
           <AlertCircle size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
           <span>{sessionNotice}</span>
@@ -104,7 +123,7 @@ export function LoginPage() {
       {formError && (
         <div
           role="alert"
-          className="mb-5 flex items-start gap-2.5 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-3 text-[13.5px] font-medium text-[var(--danger)]"
+          className="mb-4 flex items-start gap-2.5 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] font-medium text-[var(--danger)]"
         >
           <AlertCircle size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
           <span>{formError}</span>
@@ -120,6 +139,8 @@ export function LoginPage() {
             type="email"
             autoComplete="username"
             spellCheck={false}
+            autoCapitalize="none"
+            autoCorrect="off"
             enterKeyHint="next"
             required
             value={email}
@@ -161,9 +182,10 @@ export function LoginPage() {
           type="submit"
           size="lg"
           loading={submitting || status === 'restoring'}
-          className="mt-2 w-full"
+          className="auth-cta-lime mt-2 w-full font-bold"
         >
-          {submitting ? 'Signing in…' : 'Sign in'}
+          <span>{submitting ? 'Entering stadium…' : 'Sign in'}</span>
+          {!submitting && <ArrowRight size={17} aria-hidden="true" />}
         </Button>
       </form>
     </AuthLayout>

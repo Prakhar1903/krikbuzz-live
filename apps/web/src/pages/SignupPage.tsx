@@ -1,7 +1,8 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
-import { AuthLayout } from '../components/auth/AuthLayout';
+import { AuthLayout, useAuthEntranceControls } from '../components/auth/AuthLayout';
+import { evaluatePasswordStrength } from '../components/auth/authStrength';
 import { PasswordField } from '../components/auth/PasswordField';
 import { Button } from '../components/common/Button';
 import { FormField } from '../components/common/FormField';
@@ -12,6 +13,7 @@ import { validateSignupForm, type FieldErrors, type SignupFormValues } from '../
 
 export function SignupPage() {
   const { isAuthenticated, status, signup } = useAuth();
+  const { setIlluminated } = useAuthEntranceControls();
   const [searchParams] = useSearchParams();
   const redirectTarget = getSafeRedirectPath(searchParams.get('next'), '/');
 
@@ -22,11 +24,18 @@ export function SignupPage() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<SignupFormValues>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [createdSuccess, setCreatedSuccess] = useState(false);
+  const strength = evaluatePasswordStrength(password);
 
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setIlluminated(submitting || createdSuccess);
+    return () => setIlluminated(false);
+  }, [submitting, createdSuccess, setIlluminated]);
 
   if (status === 'authenticated' && isAuthenticated) {
     return <Navigate to={redirectTarget} replace />;
@@ -65,6 +74,7 @@ export function SignupPage() {
         email: email.trim(),
         password,
       });
+      setCreatedSuccess(true);
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.kind === 'conflict') {
@@ -102,8 +112,9 @@ export function SignupPage() {
 
   return (
     <AuthLayout
-      title="Create account"
-      subtitle="Join Krikbuzz Live as a fan in seconds."
+      mode="signup"
+      title="Join the stands."
+      subtitle="Predict every over. Climb the leaderboard. Be part of the action."
       footer={
         <>
           Already have an account?{' '}
@@ -113,24 +124,34 @@ export function SignupPage() {
                 ? `/login?next=${encodeURIComponent(searchParams.get('next') ?? '')}`
                 : '/login'
             }
-            className="font-semibold text-[var(--primary)] hover:underline"
+            className="inline-flex min-h-11 items-center font-semibold text-[var(--primary)] hover:underline"
           >
             Sign in
           </Link>
         </>
       }
     >
+      {createdSuccess && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 flex items-start gap-2.5 rounded-[10px] border border-[var(--success-border)] bg-[var(--success-soft)] px-3.5 py-2.5 text-[13.5px] font-medium text-[var(--success)]"
+        >
+          <CheckCircle2 size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span>Account created — taking your seat…</span>
+        </div>
+      )}
       {formError && (
         <div
           role="alert"
-          className="mb-5 flex items-start gap-2.5 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-3 text-[13.5px] font-medium text-[var(--danger)]"
+          className="mb-4 flex items-start gap-2.5 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] font-medium text-[var(--danger)]"
         >
           <AlertCircle size={17} aria-hidden="true" className="mt-0.5 shrink-0" />
           <span>{formError}</span>
         </div>
       )}
 
-      <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-3">
         <FormField id="signup-name" label="Full name" error={fieldErrors.name}>
           <input
             ref={nameRef}
@@ -162,6 +183,8 @@ export function SignupPage() {
             type="email"
             autoComplete="username"
             spellCheck={false}
+            autoCapitalize="none"
+            autoCorrect="off"
             enterKeyHint="next"
             required
             value={email}
@@ -199,9 +222,47 @@ export function SignupPage() {
               }
             }}
             hasError={Boolean(fieldErrors.password)}
-            describedBy={fieldErrors.password ? 'signup-password-error' : 'signup-password-hint'}
+            describedBy={
+              [
+                fieldErrors.password ? 'signup-password-error' : 'signup-password-hint',
+                password.length > 0 ? 'signup-password-strength' : undefined,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             placeholder="Create a password"
           />
+          {password.length > 0 && (
+            <div id="signup-password-strength" className="mt-2 space-y-1" aria-live="polite">
+              <div className="grid grid-cols-4 gap-1.5" aria-hidden="true">
+                {[1, 2, 3, 4].map((step) => {
+                  const filled = strength.score >= step;
+                  const barTone =
+                    strength.score >= 4
+                      ? 'bg-[#c5f64a]'
+                      : strength.score === 3
+                        ? 'bg-emerald-400'
+                        : strength.score === 2
+                          ? 'bg-amber-400'
+                          : 'bg-rose-400';
+                  return (
+                    <span
+                      key={step}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        filled ? barTone : 'bg-[var(--border-strong)]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+              <p className="text-[12px] text-[var(--text-secondary)]">
+                Guard:{' '}
+                <strong className="font-semibold text-[var(--text-primary)]">{strength.label}</strong>
+                {' · '}
+                {strength.hint}
+              </p>
+            </div>
+          )}
         </FormField>
 
         <FormField
@@ -233,9 +294,10 @@ export function SignupPage() {
           type="submit"
           size="lg"
           loading={submitting || status === 'restoring'}
-          className="mt-2 w-full"
+          className="auth-cta-lime mt-2 w-full font-bold"
         >
-          {submitting ? 'Creating account…' : 'Create account'}
+          <span>{submitting ? 'Taking your seat…' : 'Create account'}</span>
+          {!submitting && <ArrowRight size={17} aria-hidden="true" />}
         </Button>
       </form>
     </AuthLayout>
