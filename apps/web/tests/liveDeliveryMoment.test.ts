@@ -67,6 +67,13 @@ afterEach(() => {
 });
 
 describe('classifyLiveDelivery', () => {
+  it('marks a team fifty only on the crossing delivery and prioritizes a wicket', () => {
+    const crossing=makeBall({totalRuns:2,scoreAfter:{runs:101,wickets:1,legalBalls:75,overs:'12.3'}});
+    expect(classifyLiveDelivery(crossing)?.kind).toBe('milestone');
+    expect(classifyLiveDelivery({...crossing,totalRuns:1})).toBeNull();
+    expect(classifyLiveDelivery({...crossing,isWicket:true})?.kind).toBe('wicket');
+  });
+
   it('uses explicit boundary and wicket fields instead of run totals', () => {
     expect(classifyLiveDelivery(makeBall({ boundary: 4, totalRuns: 4 }))?.kind).toBe('four');
     expect(classifyLiveDelivery(makeBall({ boundary: 6, totalRuns: 6 }))?.kind).toBe('six');

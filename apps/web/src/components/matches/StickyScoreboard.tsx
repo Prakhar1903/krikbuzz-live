@@ -1,4 +1,6 @@
-import { ArrowUp } from 'lucide-react';
+import { getDeliveryMarker } from '../../utils/deliveryFormat';
+import type { PublicBall } from '../../types/liveMatch';
+import { ArrowUp, Maximize2 } from 'lucide-react';
 import type { MatchStatus } from '@krikbuzz/shared';
 import type { ConnectionStatus as ConnectionStatusType } from '../../types/liveMatch';
 import { getTeamAbbreviation } from '../../utils/format';
@@ -7,6 +9,9 @@ import { LiveMomentCue } from './LiveMomentCue';
 import type { LiveDeliveryMoment } from '../../utils/liveDeliveryMoment';
 
 export interface StickyScoreboardProps {
+  readonly inline?: boolean;
+  readonly opponent?: string;
+  readonly deliveries?: readonly PublicBall[];
   readonly visible: boolean;
   readonly matchStatus: MatchStatus;
   readonly connectionStatus: ConnectionStatusType;
@@ -21,6 +26,9 @@ export interface StickyScoreboardProps {
 }
 
 export function StickyScoreboard({
+  inline,
+  opponent,
+  deliveries,
   visible,
   matchStatus,
   connectionStatus,
@@ -50,53 +58,55 @@ export function StickyScoreboard({
   return (
     <div
       role="region"
-      aria-label="Sticky match summary"
-      className="kb-sticky-enter fixed inset-x-0 top-[var(--header-height)] z-30 border-b border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-sm)]"
+      aria-label={inline ? 'Compact scoreboard' : 'Sticky match summary'}
+      className={
+        inline
+          ? 'kb-score-ribbon kb-inline-score'
+          : 'kb-score-ribbon kb-sticky-enter fixed inset-x-0 top-[calc(61px+env(safe-area-inset-top,0px))] z-30 sm:top-[calc(65px+env(safe-area-inset-top,0px))]'
+      }
     >
-      <div className="container-shell flex items-center justify-between gap-3 py-2">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-bold tracking-[0.08em] text-[var(--text-primary)] uppercase">
-            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dotClass}`} />
-            <span>
-              {isDisconnected
-                ? connectionStatus === 'offline'
-                  ? 'OFFLINE'
-                  : 'SYNC'
-                : matchStatus.toUpperCase()}
-            </span>
+      <div className={inline ? 'kb-ribbon-inner px-3 sm:px-5' : 'kb-ribbon-inner container-shell'}>
+        <div className="kb-ribbon-score">
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wide">
+            <span aria-hidden className={`size-2 rounded-full ${dotClass}`} />
+            {isDisconnected
+              ? connectionStatus === 'offline'
+                ? 'OFFLINE'
+                : 'SYNC'
+              : matchStatus.toUpperCase()}
           </span>
-
-          <span className="font-display text-[17px] font-bold tracking-[0.02em] text-[var(--text-primary)] tabular-nums sm:text-[19px]">
-            {abbr}{' '}
-            {runs !== null && wickets !== null ? `${runs}/${wickets}` : '—'}
-            {overs ? (
-              <span className="ml-1.5 text-[14px] font-medium text-[var(--text-secondary)]">
-                ({overs})
-              </span>
-            ) : null}
-          </span>
-
-          <LiveMomentCue key={moment?.id} moment={moment} compact />
-
-          <span className="hidden truncate text-[13px] font-medium text-[var(--text-secondary)] sm:inline">
-            {situationText}
-          </span>
-
+          <strong>
+            {abbr} {runs !== null && wickets !== null ? `${runs}/${wickets}` : '—'}
+          </strong>
+          {overs && <span>({overs})</span>}
+          {opponent && <span className="kb-opponent">{opponent}</span>}
+        </div>
+        <div className="kb-ribbon-context">
+          <span>{situationText}</span>
           {currentRunRate !== null && (
-            <span className="hidden text-[12.5px] font-semibold text-[var(--text-muted)] tabular-nums md:inline">
-              CRR {formatRate(currentRunRate)}
-            </span>
+            <span className="hidden xl:inline">CRR {formatRate(currentRunRate)}</span>
           )}
         </div>
-
+        <div className="kb-last-six" role="group" aria-label="Last six deliveries">
+          <div className="hidden lg:flex">
+            <LiveMomentCue key={moment?.id} moment={moment} compact />
+          </div>
+          {deliveries?.slice(-6).map((ball) => {
+            const marker = getDeliveryMarker(ball);
+            return (
+              <span key={ball.seq} data-tone={marker.tone} title={marker.ariaLabel}>
+                <span className="sr-only">{marker.ariaLabel}</span>
+                <span aria-hidden>{marker.symbol}</span>
+              </span>
+            );
+          })}
+        </div>
         <button
           type="button"
           onClick={onReturnToTop}
-          aria-label="Return to main scoreboard"
-          className="inline-flex shrink-0 items-center gap-1 rounded-[8px] border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+          aria-label={inline ? 'Expand scoreboard' : 'Return to main scoreboard'}
         >
-          <span className="hidden sm:inline">Top</span>
-          <ArrowUp size={14} aria-hidden="true" />
+          {inline ? <Maximize2 size={16} aria-hidden /> : <ArrowUp size={16} aria-hidden />}
         </button>
       </div>
     </div>

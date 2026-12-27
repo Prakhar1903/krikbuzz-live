@@ -1,8 +1,9 @@
+import { lazyPanel } from '../utils/lazyPanel';
 import { InstallPrompt } from '../pwa/InstallPrompt';
 import { offlineSnapshot, formatSavedAt, type ScorecardSnapshotEnvelope } from '../utils/offlineSnapshot';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEMO_MATCH_ID } from '@krikbuzz/shared';
-import { Check, Share2 } from 'lucide-react';
+import { Sparkles, PanelTopClose, Check, Share2, Scan, Minimize2, MessagesSquare, ChevronRight, Crosshair } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { ErrorState } from '../components/common/ErrorState';
@@ -10,16 +11,15 @@ import { Skeleton } from '../components/common/Skeleton';
 import { AppLayout } from '../components/layout/AppLayout';
 import { CommentaryFeed } from '../components/matches/CommentaryFeed';
 import { ConnectionStatus } from '../components/matches/ConnectionStatus';
-import { InningsInsights } from '../components/matches/InningsInsights';
 import { LiveBatters } from '../components/matches/LiveBatters';
 import { MatchDetails } from '../components/matches/MatchDetails';
-import { MatchNavigation, type MatchTab } from '../components/matches/MatchNavigation';
+import { useViewingPreference } from '../hooks/useViewingPreference';
+import { MatchNavigation, isPrimaryTab, type MatchTab } from '../components/matches/MatchNavigation';
 import { MatchScoreboard } from '../components/matches/MatchScoreboard';
+
 import { StickyScoreboard } from '../components/matches/StickyScoreboard';
-import { LeaderboardPreview } from '../components/leaderboard/LeaderboardPreview';
-import { AskPreview } from '../components/ask/AskPreview';
+import type { PlayerRosterOption } from '../types/players';
 import { ChatPreview } from '../components/chat/ChatPreview';
-import { InningsRecapPreview } from '../components/innings-summary/InningsRecapPreview';
 import { PredictionCard } from '../components/predictions/PredictionCard';
 import { PredictionResult } from '../components/predictions/PredictionResult';
 import { useAskMatch } from '../hooks/useAskMatch';
@@ -40,36 +40,42 @@ import { createDeliveryReference } from '../utils/chatDeliveryReference';
 import { getTeamAbbreviation } from '../utils/format';
 import { computeRunRate, formatCompactChase } from '../utils/scoreFormat';
 
-const FullScorecard = lazy(() =>
+const LiveChatSheet = lazyPanel(() =>
+  import('../components/chat/LiveChatSheet').then((m) => ({ default: m.LiveChatSheet })),
+);
+const PlayerProfileDrawer = lazyPanel(() => import('../components/players/PlayerProfileDrawer').then(m=>({default:m.PlayerProfileDrawer})));
+const FullScorecard = lazyPanel(() =>
   import('../components/matches/FullScorecard').then((m) => ({ default: m.FullScorecard })),
 );
-const PredictionsPanel = lazy(() =>
+const PredictionsPanel = lazyPanel(() =>
   import('../components/predictions/PredictionsPanel').then((m) => ({ default: m.PredictionsPanel })),
 );
-const LeaderboardPanel = lazy(() =>
+const LeaderboardPanel = lazyPanel(() =>
   import('../components/leaderboard/LeaderboardPanel').then((m) => ({ default: m.LeaderboardPanel })),
 );
-const FanChatPanel = lazy(() =>
+const FanChatPanel = lazyPanel(() =>
   import('../components/chat/FanChatPanel').then((m) => ({ default: m.FanChatPanel })),
 );
-const AskMatchPanel = lazy(() =>
+const AskMatchPanel = lazyPanel(() =>
   import('../components/ask/AskMatchPanel').then((m) => ({ default: m.AskMatchPanel })),
 );
-const InningsRecapPanel = lazy(() =>
+const InningsRecapPanel = lazyPanel(() =>
   import('../components/innings-summary/InningsRecapPanel').then((m) => ({
     default: m.InningsRecapPanel,
   })),
 );
 import type { AnalyticsView } from '../components/matches/AnalyticsPanel';
 
-const AnalyticsPanel = lazy(() =>
+const AnalyticsPanel = lazyPanel(() =>
   import('../components/matches/AnalyticsPanel').then((m) => ({
     default: m.AnalyticsPanel,
   })),
 );
 
 function parseAnalyticsViewParam(raw: string | null): AnalyticsView {
-  return raw === 'pitch' || raw === 'trajectory' || raw === 'stadium' ? raw : 'wagon';
+  return raw === 'pitch' || raw === 'trajectory' || raw === 'trends' || raw === 'stadium'
+    ? raw
+    : 'wagon';
 }
 
 function parseTabParam(raw: string | null): MatchTab {
@@ -89,7 +95,7 @@ function parseTabParam(raw: string | null): MatchTab {
 }
 
 function toLeaderboardViewMode(tab: MatchTab): LeaderboardViewMode {
-  if (tab === 'live' || tab === 'predictions' || tab === 'leaderboard') return tab;
+  if (tab === 'predictions' || tab === 'leaderboard') return tab;
   return 'background';
 }
 
@@ -97,7 +103,77 @@ export function HomePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTabParam(searchParams.get('tab'));
   const activeAnalyticsView = parseAnalyticsViewParam(searchParams.get('view'));
+  const selectedPlayerId = searchParams.get('player');
+  const [focusMode, setFocusMode] = useViewingPreference('focus', ['on', 'off'] as const, 'off');
+  const [layout, setLayout] = useViewingPreference('scoreboard', ['full', 'compact'] as const, 'full');
+  const compact = activeTab !== 'live' && layout === 'compact';
+  const [chatOpen, setChatOpen] = useState(false);
+  const closeChat = useCallback(() => setChatOpen(false), []);
+  const focused = activeTab === 'live' && focusMode === 'on';
+  useEffect(() => {
+    if (activeTab !== 'live') {
+      setChatOpen(false);
+    }
+  }, [activeTab]);
+  useEffect(() => {
+    if (!focused || selectedPlayerId) return;
+    const exit = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setFocusMode('off');
+    };
+    window.addEventListener('keydown', exit);
+    return () => window.removeEventListener('keydown', exit);
+  }, [focused, selectedPlayerId, setFocusMode]);
+
+  const comparePlayerId = searchParams.get('compare');
   const { token: authToken, user: authUser, isAuthenticated, expireSession } = useAuth();
+
+  const handleSelectPlayer = useCallback(
+    (playerId: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (playerId) next.set('player', playerId);
+          else {
+            next.delete('player');
+            next.delete('compare');
+          }
+          return next;
+        },
+        { replace: false },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const handleSelectCompare = useCallback(
+    (compareId: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (compareId !== null) next.set('compare', compareId);
+          else next.delete('compare');
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const handleSwapPlayers = useCallback(
+    (nextPrimaryId: string, nextCompareId: string) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('player', nextPrimaryId);
+          next.set('compare', nextCompareId);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   const predBridgeRef = useRef<{
     onUpdated: (event: WsPredictionsUpdatedFrame) => void;
@@ -127,14 +203,12 @@ export function HomePage() {
     onSynchronized: () => {},
   });
 
-  const { state, announcement, recoveryNotice, retry, retryCommentary } = useLiveMatch(
-    DEMO_MATCH_ID,
-    {
-      subscribePredictions: true,
-      subscribeChat: true,
-      subscribeCommentary: true,
-      subscribeSummaries: true,
-      getChatSince: () => chatBridgeRef.current.getChatSince(),
+  const { state, announcement, recoveryNotice, retry, retryCommentary } = useLiveMatch(DEMO_MATCH_ID, {
+    subscribePredictions: true,
+    subscribeChat: true,
+    subscribeCommentary: true,
+    subscribeSummaries: true,
+    getChatSince: () => chatBridgeRef.current.getChatSince(),
     onChatLiveEdge: () => chatBridgeRef.current.onChatLiveEdge(),
     onChatMessage: (event) => chatBridgeRef.current.onChatMessage(event),
     onChatReset: (event) => chatBridgeRef.current.onChatReset(event),
@@ -151,7 +225,7 @@ export function HomePage() {
     matchId: DEMO_MATCH_ID,
     token: authToken,
     currentUserId: authUser?.id ?? null,
-    isChatTabActive: activeTab === 'chat',
+    isChatTabActive: activeTab === 'chat' || chatOpen,
     onAuthExpired: () => expireSession('Your session expired. Please sign in again.'),
   });
 
@@ -204,7 +278,9 @@ export function HomePage() {
   });
 
   const lastPredictionNotice = useRef(0);
-  useLayoutEffect(() => { lastPredictionNotice.current = 0; }, [state.cursorEpoch]);
+  useLayoutEffect(() => {
+    lastPredictionNotice.current = 0;
+  }, [state.cursorEpoch]);
   const lastBall = state.feedDeliveries.at(-1);
   const { handlePredictionsUpdated } = predictions;
   const { handleLeaderboardInvalidated } = leaderboard;
@@ -258,14 +334,19 @@ export function HomePage() {
       (entries) => {
         const entry = entries[0];
         if (entry) {
-          setShowSticky(!entry.isIntersecting);
+          setShowSticky(
+            !entry.isIntersecting && entry.boundingClientRect.bottom <= (entry.rootBounds?.top ?? 0),
+          );
         }
       },
-      { threshold: 0.15, rootMargin: '-68px 0px 0px 0px' },
+      {
+        threshold: 0,
+        rootMargin: `-${document.querySelector('header')?.offsetHeight ?? 64}px 0px 0px 0px`,
+      },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [state.initialized]);
+  }, [state.initialized, Boolean(state.scorecard), state.connectionStatus === 'offline']);
 
   const [recapScorecard, setRecapScorecard] = useState<1 | 2 | null>(null);
   const handleSelectTab = useCallback(
@@ -346,7 +427,9 @@ export function HomePage() {
     const sc = state.scorecard;
     if (!sc) return map;
 
-    const addInnings = (inn: NonNullable<typeof sc.currentInnings> | (typeof sc.completedInnings)[number]) => {
+    const addInnings = (
+      inn: NonNullable<typeof sc.currentInnings> | (typeof sc.completedInnings)[number],
+    ) => {
       for (const b of inn.battingScorecard) map.set(b.playerId, b.name);
       for (const bw of inn.bowlingScorecard) map.set(bw.playerId, bw.name);
       for (const fow of inn.fallOfWickets) map.set(fow.dismissedBatterId, fow.dismissedBatterName);
@@ -380,14 +463,14 @@ export function HomePage() {
   const activeRunRate =
     activeRuns !== null && activeLegalBalls !== null
       ? computeRunRate(activeRuns, activeLegalBalls)
-      : currentInnings?.currentRunRate ?? null;
+      : (currentInnings?.currentRunRate ?? null);
   const activeInningsNumber = overlay?.innings ?? currentInnings?.inningsNumber ?? null;
   const activeBattingTeam =
     currentInnings && (!overlay || overlay.innings === currentInnings.inningsNumber)
       ? currentInnings.battingTeam
       : activeInningsNumber === 2
-        ? scorecard?.match.teamB ?? 'Australia'
-        : scorecard?.match.teamA ?? 'India';
+        ? (scorecard?.match.teamB ?? 'Australia')
+        : (scorecard?.match.teamA ?? 'India');
 
   const battingTeamByInnings = useMemo(() => {
     const map = new Map<1 | 2, string>();
@@ -423,7 +506,7 @@ export function HomePage() {
       (currentInnings !== null && overlay.innings !== currentInnings.inningsNumber));
 
   const latestChatMoment = useMemo(() => {
-    if (!scorecard) return null;
+    if (!scorecard || focused || activeTab !== 'live') return null;
     const moments = deriveCricketMoments({
       deliveries: state.feedDeliveries,
       scorecard,
@@ -431,7 +514,7 @@ export function HomePage() {
       activeCycleId: scorecard.match.cycleId,
     });
     return moments.at(-1) ?? null;
-  }, [playerNamesById, scorecard, state.feedDeliveries]);
+  }, [activeTab, focused, playerNamesById, scorecard, state.feedDeliveries]);
 
   const stickySituation = useMemo(() => {
     if (!scorecard) return '';
@@ -453,22 +536,27 @@ export function HomePage() {
     return `${activeBattingTeam} batting`;
   }, [activeBattingTeam, activeInningsNumber, activeRuns, currentInnings, overlay, scorecard]);
 
+  const { selectDeliveryReference } = chat;
   const handleReactInChat = useCallback(
     (ball: (typeof state.feedDeliveries)[number]) => {
-      const battingTeam =
-        battingTeamByInnings.get(ball.innings) ??
-        scorecard?.match.teamA ??
-        'Team';
+      const battingTeam = battingTeamByInnings.get(ball.innings) ?? scorecard?.match.teamA ?? 'Team';
       const batterName = playerNamesById.get(ball.batterId) ?? null;
       const ref = createDeliveryReference({
         ball,
         battingTeam,
         batterName,
       });
-      chat.selectDeliveryReference(ref);
-      handleSelectTab('chat');
+      selectDeliveryReference(ref);
+      if (window.matchMedia('(max-width: 1023px)').matches) setChatOpen(true);
+      else handleSelectTab('chat');
     },
-    [battingTeamByInnings, chat, handleSelectTab, playerNamesById, scorecard?.match.teamA],
+    [
+      battingTeamByInnings,
+      selectDeliveryReference,
+      handleSelectTab,
+      playerNamesById,
+      scorecard?.match.teamA,
+    ],
   );
 
   // A saved card is presentation only. Never seed the socket cursor from storage.
@@ -477,19 +565,24 @@ export function HomePage() {
   useEffect(() => {
     if (!disconnected && state.initialized) return;
     let cancelled = false;
-    void offlineSnapshot.load(DEMO_MATCH_ID).then(value => {
+    void offlineSnapshot.load(DEMO_MATCH_ID).then((value) => {
       if (!cancelled) setSaved(value);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [disconnected, state.initialized]);
 
   useEffect(() => {
     if (state.initialized || !['unavailable', 'offline'].includes(state.connectionStatus)) return;
-    const timer = window.setTimeout(() => { if (navigator.onLine) retry(); }, 5000);
+    const timer = window.setTimeout(() => {
+      if (navigator.onLine) retry();
+    }, 5000);
     return () => window.clearTimeout(timer);
   }, [state.connectionStatus, state.initialized, retry]);
 
-  const showSavedScorecard = state.connectionStatus === 'offline' ||
+  const showSavedScorecard =
+    state.connectionStatus === 'offline' ||
     (disconnected && Boolean(scorecard)) ||
     (saved && state.connectionStatus !== 'live');
 
@@ -502,26 +595,96 @@ export function HomePage() {
         <div className="container-shell space-y-4 py-5">
           <section className="rounded-2xl border border-slate-700 bg-[#0b192b] p-5 text-white">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1 className="font-display text-2xl font-bold">{card ? 'Saved scorecard' : 'Offline scorecard'}</h1>
-              <button onClick={retry} className="min-h-11 rounded-xl bg-[#c5f64a] px-4 text-sm font-bold text-slate-950">Reconnect</button>
+              <h1 className="font-display text-2xl font-bold">
+                {card ? 'Saved scorecard' : 'Offline scorecard'}
+              </h1>
+              <button
+                onClick={retry}
+                className="min-h-11 rounded-xl bg-[#c5f64a] px-4 text-sm font-bold text-slate-950"
+              >
+                Reconnect
+              </button>
             </div>
             <p role="status" className="mt-2 text-sm text-slate-300">
-              {card ? <>Read only · Last updated <time dateTime={timestamp ?? undefined}>{formatSavedAt(timestamp)}</time></>
-                : saved === undefined ? 'Opening saved score…' : 'No saved score yet. Connect once to save the match on this device.'}
+              {card ? (
+                <>
+                  Read only · Last updated{' '}
+                  <time dateTime={timestamp ?? undefined}>{formatSavedAt(timestamp)}</time>
+                </>
+              ) : saved === undefined ? (
+                'Opening saved score…'
+              ) : (
+                'No saved score yet. Connect once to save the match on this device.'
+              )}
             </p>
-            {card && <p className="mt-3 text-lg font-bold">{card.match.teamA} vs {card.match.teamB}</p>}
+            {card && (
+              <p className="mt-3 text-lg font-bold">
+                {card.match.teamA} vs {card.match.teamB}
+              </p>
+            )}
           </section>
-          {card && <Suspense fallback={<Skeleton className="h-72 w-full" />}>
-            <FullScorecard currentInnings={card.currentInnings} completedInnings={card.completedInnings}
-              teamA={card.match.teamA} teamB={card.match.teamB} result={card.result} />
-          </Suspense>}
+          {card && (
+            <Suspense fallback={<Skeleton className="h-72 w-full" />}>
+              <FullScorecard
+                currentInnings={card.currentInnings}
+                completedInnings={card.completedInnings}
+                teamA={card.match.teamA}
+                teamB={card.match.teamB}
+                result={card.result}
+              />
+            </Suspense>
+          )}
         </div>
       </AppLayout>
     );
   }
 
+  const otherTeam =
+    activeBattingTeam === scorecard?.match.teamA ? scorecard.match.teamB : scorecard?.match.teamA;
+  const otherInnings = completedInnings.find((innings) => innings.battingTeam === otherTeam);
+  const ribbon = {
+    matchStatus: scorecard?.match.status ?? ('scheduled' as const),
+    connectionStatus: state.connectionStatus,
+    battingTeam: activeBattingTeam,
+    runs: activeRuns,
+    wickets: activeWickets,
+    overs: activeOvers,
+    currentRunRate: activeRunRate,
+    situationText: stickySituation,
+    moment: liveMoment,
+    opponent: otherTeam
+      ? getTeamAbbreviation(otherTeam) +
+        (otherInnings ? ` ${otherInnings.runs}/${otherInnings.wickets}` : ' —')
+      : undefined,
+    deliveries: state.feedDeliveries
+      .slice(-6)
+      .filter(
+        (ball) => ball.cycleId === scorecard?.match.cycleId && ball.innings === activeInningsNumber,
+      ),
+  };
+  const predictionWindow = predictions.predictionState?.window;
+  const chatPanel = scorecard && (
+    <Suspense fallback={<Skeleton className="h-[440px] w-full" />}>
+      <FanChatPanel
+        sheet={chatOpen}
+        chat={chat}
+        connectionStatus={state.connectionStatus}
+        isAuthenticated={isAuthenticated}
+        currentUserId={authUser?.id ?? null}
+        currentUserName={authUser?.name ?? null}
+        scorecard={scorecard}
+        liveOverlay={overlay}
+        feedDeliveries={state.feedDeliveries}
+        playerNamesById={playerNamesById}
+        lastAnimatedSeq={state.lastAnimatedSeq}
+        predictionState={predictions.predictionState}
+        onOpenPredictions={() => handleSelectTab('predictions')}
+      />
+    </Suspense>
+  );
+
   return (
-    <AppLayout>
+    <AppLayout focused={focused}>
       {/* Polite screen-reader live announcement for newly committed deliveries */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
@@ -537,29 +700,38 @@ export function HomePage() {
 
       {scorecard && (
         <StickyScoreboard
-          visible={showSticky}
-          matchStatus={scorecard.match.status}
-          connectionStatus={state.connectionStatus}
-          battingTeam={activeBattingTeam}
-          runs={activeRuns}
-          wickets={activeWickets}
-          overs={activeOvers}
-          currentRunRate={activeRunRate}
-          situationText={stickySituation}
-          moment={liveMoment}
+          visible={showSticky && !focused}
+          {...ribbon}
           onReturnToTop={() => {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            window.scrollTo({
+              top: 0,
+              behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                ? 'instant'
+                : 'smooth',
+            });
           }}
         />
       )}
 
-      <div className="container-shell space-y-3 py-3 sm:space-y-5 sm:py-5">
-        <InstallPrompt />
+      <div
+        className="container-shell space-y-3 py-3 sm:space-y-5 sm:py-5"
+        style={focused ? { maxWidth: 900 } : undefined}
+      >
         {/* Compact editorial match heading row */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-[20px] font-bold tracking-[-0.02em] text-[var(--text-primary)] sm:text-[24px]">
-              {scorecard ? `${scorecard.match.teamA} vs ${scorecard.match.teamB}` : 'Match Centre'}
+        <div className="relative flex min-h-11 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-1">
+            <h1 className="max-[419px]:sr-only text-[20px] font-bold tracking-[-0.02em] text-[var(--text-primary)] sm:text-[24px]">
+              {scorecard ? (
+                <>
+                  <span className="hidden sm:inline">{`${scorecard.match.teamA} vs ${scorecard.match.teamB}`}</span>
+                  <span className="font-display text-lg tracking-wide sm:hidden">
+                    {getTeamAbbreviation(scorecard.match.teamA)} vs{' '}
+                    {getTeamAbbreviation(scorecard.match.teamB)}
+                  </span>
+                </>
+              ) : (
+                'Match Centre'
+              )}
             </h1>
             {state.initialized && (
               <ConnectionStatus status={state.connectionStatus} onRetry={retry} compact />
@@ -574,28 +746,70 @@ export function HomePage() {
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {shareFeedback && (
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1 rounded-[var(--radius-control)] border border-[var(--success-border)] bg-[var(--success-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--success)]"
+                className="absolute top-full right-0 z-30 inline-flex items-center gap-1 rounded-[var(--radius-control)] border border-[var(--success-border)] bg-[var(--success-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--success)]"
               >
                 <Check size={13} aria-hidden="true" />
                 {shareFeedback}
               </span>
             )}
-            <WicketPushToggle push={wicketPush} />
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleShare}
-              disabled={!scorecard}
-              aria-label="Share match link"
-            >
-              <Share2 size={14} aria-hidden="true" />
-              <span>Share</span>
-            </Button>
+            {activeTab === 'live' && scorecard && (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-pressed={focused}
+                aria-label={focused ? 'Exit focus' : 'Focus mode'}
+                onClick={() => setFocusMode(focused ? 'off' : 'on')}
+                className="min-h-11 min-w-11"
+              >
+                {focused ? <Minimize2 size={16} aria-hidden /> : <Scan size={16} aria-hidden />}
+                <span className={focused ? '' : 'hidden sm:inline'}>
+                  {focused ? 'Exit focus' : 'Focus mode'}
+                </span>
+              </Button>
+            )}
+            {!focused && (
+              <>
+                {scorecard && activeTab !== 'live' && !compact && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label="Collapse scoreboard"
+                    title="Collapse scoreboard"
+                    onClick={() => setLayout('compact')}
+                  >
+                    <PanelTopClose size={16} aria-hidden />
+                    <span className="hidden md:inline">Compact</span>
+                  </Button>
+                )}
+                {scorecard && (
+                  <button
+                    type="button"
+                    className="kb-mobile-ask sm:hidden"
+                    aria-label="Ask the Match shortcut"
+                    onClick={() => handleSelectTab('ask')}
+                  >
+                    <Sparkles size={16} aria-hidden />
+                  </button>
+                )}
+                <WicketPushToggle push={wicketPush} />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleShare}
+                  disabled={!scorecard}
+                  aria-label="Share match link"
+                  className="min-h-11 min-w-11"
+                >
+                  <Share2 size={14} aria-hidden="true" />
+                  <span className="hidden sm:inline">Share</span>
+                </Button>
+              </>
+            )}
           </div>
         </div>
 
@@ -622,98 +836,94 @@ export function HomePage() {
 
         {/* Initial bootstrap error */}
         {!state.initialized && state.errorMessage && (
-          <ErrorState
-            title="Unable to load match"
-            message={state.errorMessage}
-            onRetry={retry}
-          />
+          <ErrorState title="Unable to load match" message={state.errorMessage} onRetry={retry} />
         )}
 
         {/* Ready match UI */}
         {scorecard && (
           <>
             <div ref={scoreboardRef}>
-              <MatchScoreboard
-                match={scorecard.match}
-                currentInnings={currentInnings}
-                completedInnings={completedInnings}
-                liveOverlay={overlay}
-                feedDeliveries={state.feedDeliveries}
-                result={scorecard.result}
-                connectionStatus={state.connectionStatus}
-                lastAnimatedSeq={state.lastAnimatedSeq}
-                moment={liveMoment}
-                playerNamesById={playerNamesById}
-              />
+              {compact ? (
+                <StickyScoreboard inline visible {...ribbon} onReturnToTop={() => setLayout('full')} />
+              ) : (
+                <MatchScoreboard
+                  match={scorecard.match}
+                  currentInnings={currentInnings}
+                  completedInnings={completedInnings}
+                  liveOverlay={overlay}
+                  feedDeliveries={state.feedDeliveries}
+                  result={scorecard.result}
+                  connectionStatus={state.connectionStatus}
+                  lastAnimatedSeq={state.lastAnimatedSeq}
+                  moment={liveMoment}
+                  playerNamesById={playerNamesById}
+                />
+              )}
             </div>
 
-            <MatchNavigation
-              activeTab={activeTab}
-              onSelectTab={handleSelectTab}
-              chatUnreadCount={chat.state.unreadCount}
-              hasRecapIndicator={recap.hasNewRecapIndicator}
-            />
+            {!focused && (
+              <MatchNavigation
+                activeTab={activeTab}
+                onSelectTab={handleSelectTab}
+                chatUnreadCount={chat.state.unreadCount}
+                hasRecapIndicator={recap.hasNewRecapIndicator}
+              />
+            )}
 
             <div
-              role="tabpanel"
+              role={focused || !isPrimaryTab(activeTab) ? 'region' : 'tabpanel'}
+              aria-label={focused ? 'Live match' : undefined}
               tabIndex={0}
+              className="kb-match-panel"
               id={`tabpanel-${activeTab}`}
-              aria-labelledby={`tab-${activeTab}`}
+              aria-labelledby={focused ? undefined : `tab-${activeTab}`}
             >
               {activeTab === 'live' && (
-                <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(290px,1fr)] lg:grid-rows-[auto_1fr]">
-                  <div className="order-1 min-w-0 space-y-4 lg:order-none lg:col-start-2 lg:row-start-1">
-                    <PredictionCard
-                      variant="compact"
-                      predictionState={predictions.predictionState}
-                      loading={predictions.loading}
-                      syncing={predictions.syncing}
-                      stateError={predictions.stateError}
-                      connectionStatus={state.connectionStatus}
-                      scorecard={scorecard}
-                      liveOverlay={overlay}
-                      feedDeliveries={state.feedDeliveries}
-                      selectedBucket={predictions.selectedBucket}
-                      submitting={predictions.submitting}
-                      submitError={predictions.submitError}
-                      ambiguousSubmitError={predictions.ambiguousSubmitError}
-                      transitionNotice={predictions.transitionNotice}
-                      onSelectBucket={predictions.selectBucket}
-                      onLockIn={predictions.lockInPrediction}
-                      onRetryLoad={predictions.retryLoad}
-                      onDismissTransitionNotice={predictions.dismissTransitionNotice}
-                      onOpenPredictionsTab={() => handleSelectTab('predictions')}
-                    />
-                    {predictions.newlySettledResult && (
-                      <PredictionResult
-                        result={predictions.newlySettledResult}
-                        onDismiss={predictions.dismissResultReveal}
-                      />
-                    )}
-                  </div>
-
-                  <div className="order-2 min-w-0 space-y-5 lg:order-none lg:col-start-1 lg:row-span-2 lg:row-start-1">
-                    <LiveBatters
-                      innings={currentInnings}
-                      freeHitPending={freeHitPending}
-                      staleInningsPending={staleInningsPending}
-                    />
-                    {recap.currentCycleSummaries.length > 0 && (
-                      <InningsRecapPreview
-                        summary={
-                          recap.currentCycleSummaries[recap.currentCycleSummaries.length - 1]!
-                        }
-                        onViewRecap={() => {
-                          const targetSummary =
-                            recap.currentCycleSummaries[recap.currentCycleSummaries.length - 1]!;
-                          if (recap.currentCycleNumber !== null) {
-                            recap.openRecapFor(recap.currentCycleNumber, targetSummary.innings);
-                          }
-                          handleSelectTab('recap');
-                        }}
-                      />
-                    )}
+                <div
+                  className={
+                    focused
+                      ? 'space-y-4'
+                      : 'grid grid-cols-1 items-start gap-3 sm:gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(300px,1fr)] lg:grid-rows-[auto_1fr]'
+                  }
+                >
+                  <LiveBatters
+                    innings={currentInnings}
+                    freeHitPending={freeHitPending}
+                    staleInningsPending={staleInningsPending}
+                    onSelectPlayer={handleSelectPlayer}
+                  />
+                  {!focused && (
+                    <div className="flex gap-2 lg:hidden">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('predictions')}
+                        className="surface-card flex min-h-12 flex-1 items-center gap-2 px-3 text-sm font-semibold"
+                      >
+                        <Crosshair size={17} className="text-[var(--primary)]" aria-hidden />
+                        {predictionWindow?.status === 'open'
+                          ? predictions.predictionState?.myPrediction
+                            ? `Over ${predictionWindow.displayOver} · ${predictions.predictionState.myPrediction.bucket} runs`
+                            : `Predict over ${predictionWindow.displayOver}`
+                          : 'Predictions'}
+                        <ChevronRight size={16} className="ml-auto" aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Open fan chat"
+                        aria-haspopup="dialog"
+                        onClick={() => setChatOpen(true)}
+                        className="flex items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3 text-sm font-semibold text-[var(--primary-contrast)]"
+                      >
+                        <MessagesSquare size={17} aria-hidden /> Chat
+                        {chat.state.unreadCount > 0 && Math.min(99, chat.state.unreadCount)}
+                      </button>
+                    </div>
+                  )}
+                  <div className="min-w-0">
                     <CommentaryFeed
+                      key={scorecard.match.cycleId}
+                      matchId={scorecard.match.id}
+                      cycleId={scorecard.match.cycleId}
                       deliveriesOldestFirst={state.feedDeliveries}
                       playerNamesById={playerNamesById}
                       battingTeamByInnings={battingTeamByInnings}
@@ -724,51 +934,53 @@ export function HomePage() {
                       hasVerifiedAiCommentary={state.hasVerifiedAiCommentary}
                       commentaryDegraded={state.commentaryDegraded}
                       onRetryCommentary={retryCommentary}
-                      onReactInChat={handleReactInChat}
+                      onReactInChat={focused ? undefined : handleReactInChat}
                     />
                   </div>
-
-                  <div className="order-3 min-w-0 space-y-5 lg:order-none lg:col-start-2 lg:row-start-2">
-                    <LeaderboardPreview
-                      entries={leaderboard.entries}
-                      totalParticipants={leaderboard.totalParticipants}
-                      loading={leaderboard.loading}
-                      stale={leaderboard.stale}
-                      error={leaderboard.error}
-                      onRetry={leaderboard.retry}
-                      connectionStatus={state.connectionStatus}
-                      onViewStandings={() => handleSelectTab('leaderboard')}
-                      onGoToPredictions={() => handleSelectTab('predictions')}
-                    />
-                    <ChatPreview
-                      messages={chat.state.messages}
-                      loading={chat.state.loadingInitial}
-                      historyError={chat.state.historyError}
-                      connectionStatus={state.connectionStatus}
-                      unreadCount={chat.state.unreadCount}
-                      currentUserId={authUser?.id ?? null}
-                      latestMoment={latestChatMoment}
-                      onOpenChat={() => handleSelectTab('chat')}
-                    />
-                    <AskPreview
-                      disabled={ask.isPending || ask.cooldownSecondsLeft > 0}
-                      onOpenAsk={() => handleSelectTab('ask')}
-                      onSelectQuestion={(q) => {
-                        handleSelectTab('ask');
-                        void ask.submitQuestion(q);
-                      }}
-                    />
-                    <InningsInsights
-                      innings={currentInnings}
-                      liveOverlay={overlay}
-                      feedDeliveries={state.feedDeliveries}
-                    />
-                    <MatchDetails
-                      match={scorecard.match}
-                      cycleNumber={scorecard.match.cycleNumber}
-                      inningsNumber={activeInningsNumber}
-                    />
-                  </div>
+                  {!focused && (
+                    <aside
+                      aria-label="Fan zone"
+                      className="hidden min-w-0 space-y-5 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:block"
+                    >
+                      <PredictionCard
+                        variant="compact"
+                        predictionState={predictions.predictionState}
+                        loading={predictions.loading}
+                        syncing={predictions.syncing}
+                        stateError={predictions.stateError}
+                        connectionStatus={state.connectionStatus}
+                        scorecard={scorecard}
+                        liveOverlay={overlay}
+                        feedDeliveries={state.feedDeliveries}
+                        selectedBucket={predictions.selectedBucket}
+                        submitting={predictions.submitting}
+                        submitError={predictions.submitError}
+                        ambiguousSubmitError={predictions.ambiguousSubmitError}
+                        transitionNotice={predictions.transitionNotice}
+                        onSelectBucket={predictions.selectBucket}
+                        onLockIn={predictions.lockInPrediction}
+                        onRetryLoad={predictions.retryLoad}
+                        onDismissTransitionNotice={predictions.dismissTransitionNotice}
+                        onOpenPredictionsTab={() => handleSelectTab('predictions')}
+                      />
+                      {predictions.newlySettledResult && (
+                        <PredictionResult
+                          result={predictions.newlySettledResult}
+                          onDismiss={predictions.dismissResultReveal}
+                        />
+                      )}
+                      <ChatPreview
+                        messages={chat.state.messages}
+                        loading={chat.state.loadingInitial}
+                        historyError={chat.state.historyError}
+                        connectionStatus={state.connectionStatus}
+                        unreadCount={chat.state.unreadCount}
+                        currentUserId={authUser?.id ?? null}
+                        latestMoment={latestChatMoment}
+                        onOpenChat={() => handleSelectTab('chat')}
+                      />
+                    </aside>
+                  )}
                 </div>
               )}
 
@@ -782,6 +994,7 @@ export function HomePage() {
                     teamA={scorecard.match.teamA}
                     teamB={scorecard.match.teamB}
                     playerNamesById={playerNamesById}
+                    onSelectPlayer={handleSelectPlayer}
                     onViewInningsRecap={(inn) => {
                       const cyc = scorecard.match.cycleNumber ?? recap.currentCycleNumber;
                       if (cyc !== null) {
@@ -855,29 +1068,17 @@ export function HomePage() {
                     connectionStatus={state.connectionStatus}
                     hasPendingPrediction={Boolean(
                       predictions.predictionState?.myPrediction ||
-                        predictions.predictionState?.activePrediction,
+                      predictions.predictionState?.activePrediction,
                     )}
                     onGoToPredictions={() => handleSelectTab('predictions')}
                   />
                 </Suspense>
               )}
 
-              {activeTab === 'chat' && (
-                <Suspense fallback={<Skeleton className="h-[440px] w-full" />}>
-                  <FanChatPanel
-                    chat={chat}
-                    connectionStatus={state.connectionStatus}
-                    isAuthenticated={isAuthenticated}
-                    currentUserId={authUser?.id ?? null}
-                    currentUserName={authUser?.name ?? null}
-                    scorecard={scorecard}
-                    liveOverlay={overlay}
-                    feedDeliveries={state.feedDeliveries}
-                    playerNamesById={playerNamesById}
-                    lastAnimatedSeq={state.lastAnimatedSeq}
-                    predictionState={predictions.predictionState}
-                    onOpenPredictions={() => handleSelectTab('predictions')}
-                  />
+              {activeTab === 'chat' && chatPanel}
+              {activeTab === 'live' && chatOpen && (
+                <Suspense fallback={null}>
+                  <LiveChatSheet onClose={closeChat}>{chatPanel}</LiveChatSheet>
                 </Suspense>
               )}
 
@@ -930,12 +1131,54 @@ export function HomePage() {
                   currentInnings={currentInnings}
                   completedInnings={completedInnings}
                   showSquads
+                  onSelectPlayer={handleSelectPlayer}
                 />
               )}
             </div>
           </>
         )}
+        {!focused && <InstallPrompt />}
       </div>
+      {scorecard && selectedPlayerId && (
+        <Suspense fallback={<p role="status">Loading player…</p>}>
+          <PlayerProfileDrawer
+            liveDeliveries={state.feedDeliveries}
+            connectionStatus={state.connectionStatus}
+            gapDetected={state.gapDetected}
+            scorecard={scorecard}
+            matchId={scorecard.match.id}
+            playerId={selectedPlayerId}
+            comparePlayerId={comparePlayerId}
+            currentSeq={state.visibleSeq}
+            currentCycleNumber={scorecard.match.cycleNumber}
+            roster={(() => {
+              const seen = new Map<string, PlayerRosterOption>();
+              const addFromInnings = (
+                inn: typeof currentInnings | (typeof completedInnings)[number],
+              ) => {
+                if (!inn) return;
+                for (const b of inn.battingScorecard) {
+                  if (!seen.has(b.playerId)) {
+                    seen.set(b.playerId, { id: b.playerId, name: b.name, teamName: inn.battingTeam });
+                  }
+                }
+                for (const bw of inn.bowlingScorecard) {
+                  if (!seen.has(bw.playerId)) {
+                    seen.set(bw.playerId, { id: bw.playerId, name: bw.name, teamName: inn.bowlingTeam });
+                  }
+                }
+              };
+              addFromInnings(currentInnings);
+              for (const c of completedInnings) addFromInnings(c);
+              return Array.from(seen.values());
+            })()}
+            onClose={() => handleSelectPlayer(null)}
+            onSelectPlayer={(id) => handleSelectPlayer(id)}
+            onSelectCompare={handleSelectCompare}
+            onSwapPlayers={handleSwapPlayers}
+          />
+        </Suspense>
+      )}
     </AppLayout>
   );
 }

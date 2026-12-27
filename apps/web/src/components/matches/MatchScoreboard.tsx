@@ -1,4 +1,4 @@
-import { MapPin } from 'lucide-react';
+import { Trophy, MapPin } from 'lucide-react';
 import type {
   CompletedInningsView,
   ConnectionStatus as ConnectionStatusType,
@@ -81,7 +81,7 @@ export function MatchScoreboard({
       return {
         name: teamName,
         abbr,
-        scoreText: allOut ? `${activeRuns} all out` : formatScore(activeRuns, activeWickets),
+        scoreText: allOut ? String(activeRuns) : formatScore(activeRuns, activeWickets),
         oversText: `${activeOvers ?? '0.0'} overs`,
         isBatting: true,
         isAllOut: allOut,
@@ -100,7 +100,7 @@ export function MatchScoreboard({
       return {
         name: teamName,
         abbr,
-        scoreText: allOut ? `${completed.runs} all out` : formatScore(completed.runs, completed.wickets),
+        scoreText: allOut ? String(completed.runs) : formatScore(completed.runs, completed.wickets),
         oversText: `${completed.overs} overs`,
         isBatting: false,
         isAllOut: allOut,
@@ -145,6 +145,7 @@ export function MatchScoreboard({
       ? Math.min(100, Math.max(0, Math.round((activeRuns / target) * 100)))
       : null;
 
+  const victory = match.status === 'completed' && result && result.outcomeType !== 'tie';
   let situationText = 'Match yet to start — awaiting the first delivery';
   if (match.status === 'completed' && result) {
     situationText = result.description;
@@ -237,7 +238,7 @@ export function MatchScoreboard({
         </div>
       )}
 
-      <div className="relative z-10 flex flex-col justify-between px-3.5 py-3 sm:px-7 sm:py-5 lg:px-9 lg:py-6">
+      <div className="relative z-10 flex flex-col justify-between px-3.5 py-3 sm:px-6 sm:py-4 lg:px-8 lg:py-4.5">
         {/* Broadcast meta strip */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold tracking-[0.08em] text-slate-200 uppercase">
@@ -269,8 +270,8 @@ export function MatchScoreboard({
           </div>
         </div>
 
-        {/* 3-column team face-off with subtle central VS seam graphic */}
-        <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:mt-6 sm:gap-6">
+        {/* 3-column team face-off with locked vertical baseline */}
+        <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 sm:mt-4 sm:gap-6">
           {[teamADisplay, teamBDisplay].map((team, index) => {
             const alignRight = index === 1;
             const isYetToBat = team.scoreText === 'Yet to bat';
@@ -285,45 +286,56 @@ export function MatchScoreboard({
                 }`}
               >
                 <div
-                  className={`flex items-center gap-2 sm:gap-3 ${
+                  className={`flex min-h-[34px] items-center gap-1 sm:min-h-[38px] lg:gap-3 ${
                     alignRight ? 'flex-row-reverse' : ''
                   }`}
                 >
                   <TeamFlag teamName={team.name} />
                   <div className="min-w-0">
                     <div
-                      className={`flex flex-wrap items-center gap-1.5 ${
+                      className={`flex items-center gap-1.5 ${
                         alignRight ? 'flex-row-reverse' : ''
                       }`}
                     >
-                      <span className="font-display text-[19px] font-bold tracking-[0.04em] text-white uppercase sm:text-[26px]">
+                      <span className="font-display text-[19px] leading-none font-bold tracking-[0.04em] text-white uppercase sm:text-[26px]">
                         <span className="sm:hidden">{team.abbr}</span>
                         <span className="hidden sm:inline">{team.name}</span>
                       </span>
                       {team.isBatting && (
-                        <span className="inline-flex items-center rounded bg-[#c5f64a]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.06em] text-[#c5f64a] uppercase">
-                          Batting
-                        </span>
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 shrink-0 rounded-full bg-[#c5f64a] lg:hidden"
+                          />
+                          <span className="sr-only lg:not-sr-only items-center rounded bg-[#c5f64a]/15 px-1.5 py-0.5 text-[10px] font-bold tracking-[0.06em] text-[#c5f64a] uppercase lg:inline-flex">
+                            Batting
+                          </span>
+                        </>
                       )}
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-1.5 sm:mt-3">
+                <div className="mt-1 sm:mt-2">
                   <p
                     key={team.isBatting ? `${team.scoreText}-${lastAnimatedSeq ?? 0}` : team.scoreText}
                     className={`font-display leading-none tracking-tight tabular-nums ${
                       isYetToBat
                         ? 'text-[20px] font-semibold text-slate-300 sm:text-[28px]'
-                        : `text-[clamp(2.4rem,6.5vw,5rem)] font-bold ${
+                        : `text-[clamp(2.25rem,6vw,4.35rem)] font-bold ${
                             team.isBatting ? 'text-white' : 'text-slate-200'
                           } ${popClass}`
                     }`}
                   >
                     {team.scoreText}
+                    {team.isAllOut && (
+                      <span className="ml-1 inline-block align-middle text-[11px] tracking-wide text-slate-300 uppercase sm:text-sm">
+                        All out
+                      </span>
+                    )}
                   </p>
                   {team.oversText && (
-                    <p className="mt-0.5 text-[12.5px] font-medium text-slate-300 tabular-nums sm:mt-1 sm:text-[14px]">
+                    <p className="mt-0.5 text-[12px] font-medium text-slate-300 tabular-nums sm:mt-1 sm:text-[13.5px]">
                       {team.oversText}
                     </p>
                   )}
@@ -335,7 +347,7 @@ export function MatchScoreboard({
           {/* Central VS seam graphic */}
           <div
             aria-hidden="true"
-            className="col-start-2 row-start-1 flex flex-col items-center justify-center px-1 sm:px-3"
+            className="col-start-2 row-start-1 flex min-h-[34px] flex-col items-center justify-center px-1 sm:px-3"
           >
             <svg
               width="38"
@@ -373,17 +385,19 @@ export function MatchScoreboard({
         </div>
 
         {/* Situation + CRR / RRR / Target + optional Chase progress */}
-        <div className="mt-3 border-t border-white/12 pt-2.5 sm:mt-5 sm:pt-3.5">
-          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5">
-            <p className="text-[13.5px] font-semibold text-[#c5f64a] sm:text-[15.5px]">
+        <div className="mt-2.5 border-t border-white/12 pt-2 sm:mt-3.5 sm:pt-2.5">
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5">
+            <p className={`text-[13px] font-semibold text-[#c5f64a] sm:text-[15px] ${victory ? 'kb-result' : ''}`}>
+              {victory && <Trophy size={17} aria-hidden className="mr-2 inline" />}
               {situationText}
             </p>
 
             {match.status !== 'scheduled' && (
-              <dl className="flex flex-wrap items-center gap-3 text-[12px] text-slate-300 tabular-nums sm:gap-6">
+              <dl className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-300 tabular-nums sm:gap-5 sm:text-[12px]">
                 <div>
                   <dt className="inline text-slate-400 uppercase" title="Current Run Rate">
-                    Current RR{' '}
+                    <span className="sm:hidden">CRR </span>
+                    <span className="hidden sm:inline">Current RR </span>
                   </dt>
                   <dd className="inline font-semibold text-white">{formatRate(crr)}</dd>
                 </div>
@@ -391,12 +405,16 @@ export function MatchScoreboard({
                   <>
                     <div>
                       <dt className="inline text-slate-400 uppercase" title="Required Run Rate">
-                        Required RR{' '}
+                        <span className="sm:hidden">RRR </span>
+                        <span className="hidden sm:inline">Required RR </span>
                       </dt>
                       <dd className="inline font-semibold text-white">{formatRate(rrr)}</dd>
                     </div>
                     <div>
-                      <dt className="inline text-slate-400 uppercase">Target </dt>
+                      <dt className="inline text-slate-400 uppercase">
+                        <span className="sm:hidden">TGT </span>
+                        <span className="hidden sm:inline">Target </span>
+                      </dt>
                       <dd className="inline font-semibold text-white">{target}</dd>
                     </div>
                   </>

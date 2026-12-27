@@ -11,6 +11,7 @@ export interface MatchDetailsProps {
   readonly currentInnings?: ScorecardInningsView | null;
   readonly completedInnings?: readonly CompletedInningsView[];
   readonly showSquads?: boolean;
+  readonly onSelectPlayer?: (playerId: string) => void;
 }
 
 function getInitials(name: string): string {
@@ -27,22 +28,27 @@ export function MatchDetails({
   currentInnings = null,
   completedInnings = [],
   showSquads = false,
+  onSelectPlayer,
 }: MatchDetailsProps) {
-  const teamPlayers = (teamName: string): string[] => {
-    const names = new Set<string>();
+  const teamPlayers = (teamName: string): Array<{ id: string; name: string }> => {
+    const byId = new Map<string, string>();
+    const addPlayer = (id: string, value: unknown) => {
+      const name = typeof value === 'string' ? value.trim() : '';
+      if (name || !byId.has(id)) byId.set(id, name || id);
+    };
     const allInnings = [
       ...completedInnings,
       ...(currentInnings ? [currentInnings] : []),
     ];
     for (const inn of allInnings) {
       if (inn.battingTeam === teamName) {
-        for (const b of inn.battingScorecard) names.add(b.name);
+        for (const b of inn.battingScorecard) addPlayer(b.playerId, b.name);
       }
       if (inn.bowlingTeam === teamName) {
-        for (const bw of inn.bowlingScorecard) names.add(bw.name);
+        for (const bw of inn.bowlingScorecard) addPlayer(bw.playerId, bw.name);
       }
     }
-    return Array.from(names);
+    return Array.from(byId.entries()).map(([id, name]) => ({ id, name }));
   };
 
   const teamAPlayers = showSquads ? teamPlayers(match.teamA) : [];
@@ -159,15 +165,25 @@ export function MatchDetails({
                 </div>
                 {team.players.length > 0 ? (
                   <ul className="mt-2.5 space-y-1.5 text-[13.5px] text-[var(--text-primary)]">
-                    {team.players.map((p) => (
-                      <li key={p} className="flex items-center gap-2.5">
+                    {team.players.map(({ id, name }) => (
+                      <li key={id} className="flex items-center gap-2.5">
                         <span
                           aria-hidden="true"
                           className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[10px] font-bold text-[var(--text-secondary)]"
                         >
-                          {getInitials(p)}
+                          {getInitials(name)}
                         </span>
-                        <span className="truncate font-medium">{p}</span>
+                        {onSelectPlayer ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectPlayer(id)}
+                            className="truncate text-left font-medium hover:text-[var(--primary)] hover:underline cursor-pointer"
+                          >
+                            {name}
+                          </button>
+                        ) : (
+                          <span className="truncate font-medium">{name}</span>
+                        )}
                       </li>
                     ))}
                   </ul>

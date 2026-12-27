@@ -21,6 +21,7 @@ export interface FullScorecardProps {
   readonly teamB: string;
   readonly playerNamesById?: ReadonlyMap<string, string>;
   readonly onViewInningsRecap?: (innings: 1 | 2) => void;
+  readonly onSelectPlayer?: (playerId: string) => void;
 }
 
 interface NormalizedInningsTab {
@@ -51,6 +52,7 @@ export function FullScorecard({
   teamB,
   playerNamesById,
   onViewInningsRecap,
+  onSelectPlayer,
 }: FullScorecardProps) {
   const inningsTabs = useMemo<NormalizedInningsTab[]>(() => {
     const byNum = new Map<1 | 2, NormalizedInningsTab>();
@@ -243,7 +245,17 @@ export function FullScorecard({
                   >
                     <td className="py-2.5 pl-4 pr-3 sm:pl-5">
                       <div className="font-medium text-[var(--text-primary)]">
-                        {batter.name}
+                        {onSelectPlayer ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectPlayer(batter.playerId)}
+                            className="text-left font-medium text-[var(--text-primary)] hover:text-[var(--primary)] hover:underline cursor-pointer"
+                          >
+                            {batter.name}
+                          </button>
+                        ) : (
+                          batter.name
+                        )}
                         {isStriker && (
                           <span className="ml-1 font-bold text-[var(--primary)]" aria-label="On strike">
                             *
@@ -373,7 +385,17 @@ export function FullScorecard({
                     className={isCurrentBowler ? 'bg-[var(--primary-soft)]/35' : ''}
                   >
                     <td className="py-2.5 pl-4 pr-3 font-medium text-[var(--text-primary)] sm:pl-5">
-                      <span>{bowler.name}</span>
+                      {onSelectPlayer ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectPlayer(bowler.playerId)}
+                          className="text-left font-medium text-[var(--text-primary)] hover:text-[var(--primary)] hover:underline cursor-pointer"
+                        >
+                          {bowler.name}
+                        </button>
+                      ) : (
+                        <span>{bowler.name}</span>
+                      )}
                       {isCurrentBowler && (
                         <span className="ml-1.5 text-[11px] font-semibold text-[var(--primary)]">
                           (Bowling)

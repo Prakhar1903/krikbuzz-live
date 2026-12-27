@@ -9,21 +9,11 @@ export interface WicketPushToggleProps {
 
 export function WicketPushToggle({ push }: WicketPushToggleProps) {
   const [open, setOpen] = useState(false);
-  const [alignLeft, setAlignLeft] = useState(false);
   const panelId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const toggleOpen = () => {
-    setOpen((prev) => {
-      const next = !prev;
-      if (next && typeof window !== 'undefined') {
-        const bounds = triggerRef.current?.getBoundingClientRect();
-        setAlignLeft(Boolean(bounds && bounds.left < window.innerWidth / 2));
-      }
-      return next;
-    });
-  };
+  const toggleOpen = () => setOpen((prev) => !prev);
 
   useEffect(() => {
     if (!open) return;
@@ -63,7 +53,7 @@ export function WicketPushToggle({ push }: WicketPushToggleProps) {
       : 'Wicket alerts';
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -71,7 +61,7 @@ export function WicketPushToggle({ push }: WicketPushToggleProps) {
         aria-expanded={open}
         aria-controls={panelId}
         aria-label={`Wicket push notifications: ${isOn ? 'on' : 'off'}`}
-        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-[12.5px] font-semibold transition-colors cursor-pointer ${
+        className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-[12.5px] font-semibold transition-colors cursor-pointer ${
           isOn
             ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]'
             : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
@@ -92,9 +82,7 @@ export function WicketPushToggle({ push }: WicketPushToggleProps) {
           id={panelId}
           role="dialog"
           aria-label="Wicket push notifications"
-          className={`animate-menu-in absolute z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-md)] ${
-            alignLeft ? 'left-0' : 'right-0'
-          }`}
+          className="animate-menu-in absolute top-full right-0 z-50 mt-2 w-full max-w-xs rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-[var(--shadow-md)]"
         >
           <div className="flex items-start justify-between gap-2">
             <div>

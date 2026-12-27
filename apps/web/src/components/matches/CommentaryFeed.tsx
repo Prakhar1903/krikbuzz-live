@@ -1,3 +1,4 @@
+import { useViewingPreference } from '../../hooks/useViewingPreference';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
@@ -20,7 +21,14 @@ import {
   type DeliveryTone,
 } from '../../utils/deliveryFormat';
 
+import { fetchCycleBallsPage } from '../../services/matches';
+import { loadCycleBallPages, mergeCycleBalls } from '../../utils/wagonWheel';
+
+const PAGE_SIZE = 20;
+
 export interface CommentaryFeedProps {
+  readonly matchId: string;
+  readonly cycleId: string | null;
   readonly deliveriesOldestFirst: readonly PublicBall[];
   readonly playerNamesById: ReadonlyMap<string, string>;
   readonly battingTeamByInnings: ReadonlyMap<1 | 2, string>;
@@ -429,7 +437,9 @@ const DeliveryRow = memo(function DeliveryRow({
 });
 
 export function CommentaryFeed({
-  deliveriesOldestFirst,
+  matchId,
+  cycleId,
+  deliveriesOldestFirst: liveBalls,
   playerNamesById,
   battingTeamByInnings,
   firstInningsSummary = null,
@@ -442,11 +452,60 @@ export function CommentaryFeed({
   onReactInChat,
 }: CommentaryFeedProps) {
   const feedTopRef = useRef<HTMLDivElement | null>(null);
-  const [userScrolledAway, setUserScrolledAway] = useState(false);
-  const [unseenCount, setUnseenCount] = useState(0);
-  const [filter, setFilter] = useState<CommentaryFilter>('all');
+  const [history, setHistory] = useState<readonly PublicBall[] | null>(null);
+  const [reading, setReading] = useState<readonly PublicBall[] | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [historyError, setHistoryError] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const earlierRequest = useRef<AbortController | null>(null);
+  const latestBallsRef = useRef(liveBalls);
+  const openedHistory = useRef(false);
+  const [filter, setFilter] = useViewingPreference<CommentaryFilter>('commentary', FILTER_OPTIONS.map(item => item.id), 'all');
   const [expandedSeq, setExpandedSeq] = useState<number | null>(null);
-  const prevSeqsRef = useRef<Set<number>>(new Set(deliveriesOldestFirst.map((b) => b.seq)));
+
+  useEffect(() => { latestBallsRef.current = liveBalls; }, [liveBalls]);
+  useEffect(() => () => earlierRequest.current?.abort(), []);
+
+  const readingEdge = reading?.at(-1)?.seq;
+  const unseenCount = readingEdge === undefined ? 0 : Math.max(0, (liveBalls.at(-1)?.seq ?? readingEdge) - readingEdge);
+  const availableBalls = useMemo(() => {
+    const current = readingEdge === undefined ? liveBalls : liveBalls.filter(ball => ball.seq <= readingEdge);
+    if (!cycleId || (!reading && !history)) return current;
+    const older = (history ?? []).filter(ball => readingEdge === undefined || ball.seq <= readingEdge);
+    return mergeCycleBalls(current, [...(reading ?? []), ...older], matchId, cycleId);
+  }, [liveBalls, reading, readingEdge, history, matchId, cycleId]);
+  const deliveriesOldestFirst = useMemo(() => availableBalls.slice(-visibleLimit), [availableBalls, visibleLimit]);
+  const hasEarlier = availableBalls.length > visibleLimit || (cycleId !== null && history === null && liveBalls.length > 0);
+
+  const loadEarlier = async () => {
+    if (earlierRequest.current) return;
+    openedHistory.current = true;
+    setReading(current => current ?? liveBalls);
+    if (history === null && cycleId) {
+      const controller = new AbortController();
+      earlierRequest.current = controller;
+      setLoadingEarlier(true);
+      setHistoryError(false);
+      try {
+        const result = await loadCycleBallPages(fetchCycleBallsPage, {
+          matchId, cycleId, signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (!result.complete) {
+          setHistoryError(true);
+          return;
+        }
+        setHistory(result.balls);
+      } catch {
+        if (!controller.signal.aborted) setHistoryError(true);
+        return;
+      } finally {
+        earlierRequest.current = null;
+        if (!controller.signal.aborted) setLoadingEarlier(false);
+      }
+    }
+    setVisibleLimit(limit => limit + PAGE_SIZE);
+  };
 
   const isFirstBallIncluded =
     deliveriesOldestFirst.length > 0 &&
@@ -508,55 +567,30 @@ export function CommentaryFeed({
     }
   }, [deliveriesOldestFirst, expandedSeq]);
 
-  useEffect(() => {
-    const el = feedTopRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        const readingHistory = !!entry && !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
-        setUserScrolledAway(readingHistory);
-        if (!readingHistory) {
-          setUnseenCount(0);
-        }
-      },
-      { threshold: 0 },
-    );
-
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const prevSeqs = prevSeqsRef.current;
-    let newlyAddedMatching = 0;
-    for (const ball of deliveriesOldestFirst) {
-      if (!prevSeqs.has(ball.seq) && matchesCommentaryFilter(ball, filter)) {
-        newlyAddedMatching += 1;
-      }
+  const syncReadingPosition = () => {
+    if (openedHistory.current) return;
+    if ((feedTopRef.current?.scrollTop ?? 0) <= 4) {
+      setReading(null);
+    } else {
+      setReading(current => current ?? latestBallsRef.current);
     }
-    prevSeqsRef.current = new Set(deliveriesOldestFirst.map((b) => b.seq));
-    if (newlyAddedMatching > 0 && userScrolledAway) {
-      setUnseenCount((prev) => prev + newlyAddedMatching);
-    }
-  }, [deliveriesOldestFirst, filter, userScrolledAway]);
+  };
 
   const scrollToTopOfFeed = () => {
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    feedTopRef.current?.scrollIntoView({
-      behavior: prefersReduced ? 'auto' : 'smooth',
-      block: 'start',
-    });
-    setUnseenCount(0);
+    if (feedTopRef.current) feedTopRef.current.scrollTop = 0;
+    openedHistory.current = false;
+    earlierRequest.current?.abort();
+    setLoadingEarlier(false);
+    setHistoryError(false);
+    setHistory(null);
+    setReading(null);
+    setVisibleLimit(PAGE_SIZE);
   };
 
   const handleFilterChange = (next: CommentaryFilter) => {
+    if (feedTopRef.current) feedTopRef.current.scrollTop = 0;
+    if (!openedHistory.current) setReading(null);
     setFilter(next);
-    setUnseenCount(0);
   };
 
   const handleToggleExpand = useCallback((seq: number) => {
@@ -574,7 +608,7 @@ export function CommentaryFeed({
       className="surface-card min-w-0 p-3 sm:p-5"
       style={{ overflowAnchor: 'auto' }}
     >
-      <div ref={feedTopRef} className="scroll-mt-[calc(var(--header-height)+4rem)] flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2
@@ -591,26 +625,7 @@ export function CommentaryFeed({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-            Ball-by-ball match coverage
-            {deliveriesOldestFirst.length > 0 ? ` · ${deliveriesOldestFirst.length} loaded` : ''}
-          </p>
         </div>
-      </div>
-
-      <div className="sticky top-[calc(var(--header-height)+3.75rem)] z-10 flex h-0 justify-center">
-        {unseenCount > 0 && (
-          <button
-            type="button"
-            onClick={scrollToTopOfFeed}
-            className="inline-flex h-9 items-center gap-1 rounded-full bg-[var(--primary)] px-3 py-1.5 text-[12px] font-semibold text-[var(--primary-contrast)] shadow-sm hover:bg-[var(--primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
-          >
-            <ArrowUp size={12} aria-hidden="true" />
-            <span>
-              {unseenCount} new {unseenCount === 1 ? 'ball' : 'balls'}
-            </span>
-          </button>
-        )}
       </div>
 
       {commentaryDegraded && (
@@ -618,7 +633,9 @@ export function CommentaryFeed({
           role="status"
           className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-[12px] text-[var(--text-secondary)]"
         >
-          <span>Live AI commentary sync is temporarily delayed. Factual ball descriptions remain active.</span>
+          <span>
+            Live AI commentary sync is temporarily delayed. Factual ball descriptions remain active.
+          </span>
           {onRetryCommentary && (
             <button
               type="button"
@@ -635,7 +652,7 @@ export function CommentaryFeed({
       <div
         className="mt-3 grid grid-cols-3 items-center gap-1.5 pb-1 sm:flex sm:flex-wrap"
         role="group"
-        aria-label="Filter loaded commentary deliveries"
+        aria-label="Filter visible commentary deliveries"
       >
         {FILTER_OPTIONS.map((opt) => {
           const active = filter === opt.id;
@@ -672,106 +689,157 @@ export function CommentaryFeed({
         })}
       </div>
 
-      {newestFirst.length === 0 ? (
-        <div className="mt-4 rounded-[10px] border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-5 text-center">
-          <p className="text-[14px] text-[var(--text-secondary)]">{activeEmptyMessage}</p>
-          {filter !== 'all' && (
+      <div className="mt-2">
+        <div className="flex h-11 items-center justify-center border-b border-[var(--border)]">
+          {reading ? (
             <button
               type="button"
-              onClick={() => handleFilterChange('all')}
-              className="mt-2.5 inline-flex items-center rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--text-primary)] hover:border-[var(--primary)] hover:text-[var(--primary)]"
+              onClick={scrollToTopOfFeed}
+              className="inline-flex min-h-11 items-center gap-1 px-3 text-[13px] font-semibold text-[var(--primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
             >
-              Show all deliveries
+              <ArrowUp size={12} aria-hidden="true" />
+              <span>
+                {unseenCount > 0 ? `${unseenCount} new ${unseenCount === 1 ? 'ball' : 'balls'} · ` : ''}
+                Jump to live
+              </span>
             </button>
+          ) : (
+            <span className="mr-auto text-xs text-[var(--text-secondary)]">
+              Ball-by-ball · {deliveriesOldestFirst.length} balls shown
+            </span>
           )}
         </div>
-      ) : (
-        <ol className="mt-3.5 space-y-1">
-          {newestFirst.map((ball, index) => {
-            const bowlerName = playerNamesById.get(ball.bowlerId) ?? ball.bowlerId;
-            const batterName = playerNamesById.get(ball.batterId) ?? ball.batterId;
-            const overSummary = filter === 'all' ? overSummaries.get(ball.seq) : undefined;
-            const overTeamName = battingTeamByInnings.get(ball.innings);
+        <div
+          ref={feedTopRef}
+          role="region"
+          aria-label="Ball-by-ball commentary"
+          tabIndex={0}
+          onScroll={syncReadingPosition}
+          className="scroll-mt-44 max-h-[clamp(260px,57dvh,680px)] overflow-y-auto rounded-lg pr-2 [overflow-anchor:none] [scrollbar-width:thin] focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
+        >
+          {newestFirst.length === 0 ? (
+            <div className="mt-4 rounded-[10px] border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-5 text-center">
+              <p className="text-[14px] text-[var(--text-secondary)]">{activeEmptyMessage}</p>
+              {filter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => handleFilterChange('all')}
+                  className="mt-2.5 inline-flex items-center rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--text-primary)] hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                >
+                  Show all deliveries
+                </button>
+              )}
+            </div>
+          ) : (
+            <ol className="mt-3.5 space-y-1">
+              {newestFirst.map((ball, index) => {
+                const bowlerName = playerNamesById.get(ball.bowlerId) ?? ball.bowlerId;
+                const batterName = playerNamesById.get(ball.batterId) ?? ball.batterId;
+                const overSummary = filter === 'all' ? overSummaries.get(ball.seq) : undefined;
+                const overTeamName = battingTeamByInnings.get(ball.innings);
 
-            const prevBallInList = index > 0 ? newestFirst[index - 1] : null;
-            const showInningsBreak =
-              filter === 'all' &&
-              prevBallInList !== null &&
-              prevBallInList !== undefined &&
-              prevBallInList.innings === 2 &&
-              ball.innings === 1 &&
-              firstInningsSummary !== null;
-            const secondInningsTeam = battingTeamByInnings.get(2);
+                const prevBallInList = index > 0 ? newestFirst[index - 1] : null;
+                const showInningsBreak =
+                  filter === 'all' &&
+                  prevBallInList !== null &&
+                  prevBallInList !== undefined &&
+                  prevBallInList.innings === 2 &&
+                  ball.innings === 1 &&
+                  firstInningsSummary !== null;
+                const secondInningsTeam = battingTeamByInnings.get(2);
 
-            return (
-              <li key={`${ball.matchId}-${ball.seq}`} className="relative">
-                {showInningsBreak && firstInningsSummary && (
-                  <div
-                    role="separator"
-                    aria-label={`End of ${firstInningsSummary.battingTeam} innings`}
-                    className="my-3 rounded-[10px] border border-[var(--primary)]/25 bg-[var(--primary-soft)] px-3.5 py-2.5 text-[13px]"
-                  >
-                    <p className="font-bold tracking-[0.06em] text-[var(--primary)] uppercase">
-                      End of {firstInningsSummary.battingTeam} innings
-                    </p>
-                    <p className="mt-0.5 font-semibold text-[var(--text-primary)] tabular-nums">
-                      {firstInningsSummary.battingTeam} {firstInningsSummary.runs}/
-                      {firstInningsSummary.wickets} • {firstInningsSummary.overs} overs
-                    </p>
-                    {secondInningsTeam && (
-                      <p className="mt-0.5 text-[var(--text-secondary)] tabular-nums">
-                        {secondInningsTeam} need {firstInningsSummary.runs + 1} runs to win
-                      </p>
+                return (
+                  <li key={`${ball.matchId}-${ball.seq}`} className="relative">
+                    {showInningsBreak && firstInningsSummary && (
+                      <div
+                        role="separator"
+                        aria-label={`End of ${firstInningsSummary.battingTeam} innings`}
+                        className="my-3 rounded-[10px] border border-[var(--primary)]/25 bg-[var(--primary-soft)] px-3.5 py-2.5 text-[13px]"
+                      >
+                        <p className="font-bold tracking-[0.06em] text-[var(--primary)] uppercase">
+                          End of {firstInningsSummary.battingTeam} innings
+                        </p>
+                        <p className="mt-0.5 font-semibold text-[var(--text-primary)] tabular-nums">
+                          {firstInningsSummary.battingTeam} {firstInningsSummary.runs}/
+                          {firstInningsSummary.wickets} • {firstInningsSummary.overs} overs
+                        </p>
+                        {secondInningsTeam && (
+                          <p className="mt-0.5 text-[var(--text-secondary)] tabular-nums">
+                            {secondInningsTeam} need {firstInningsSummary.runs + 1} runs to win
+                          </p>
+                        )}
+                      </div>
                     )}
-                  </div>
-                )}
 
-                {overSummary && (
-                  <div className="my-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-muted)] px-3.5 py-2.5 text-[12px]">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold tracking-[0.06em] text-[var(--text-primary)] uppercase">
-                        End of Over {overSummary.displayOverNumber}
-                      </span>
-                      <span className="font-semibold text-[var(--text-primary)] tabular-nums">
-                        {overTeamName ? `${overTeamName} ` : ''}
-                        {overSummary.endScoreRuns}/{overSummary.endScoreWickets}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[var(--text-secondary)] tabular-nums">
-                      {overSummary.totalRuns} {overSummary.totalRuns === 1 ? 'run' : 'runs'} •{' '}
-                      {overSummary.wickets} {overSummary.wickets === 1 ? 'wicket' : 'wickets'}
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-1" aria-hidden="true">
-                      {overSummary.deliveries.map((d) => {
-                        const dm = getDeliveryMarker(d);
-                        return (
-                          <span
-                            key={`${d.matchId}-${d.seq}-ov`}
-                            className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 font-display text-[11px] font-bold tabular-nums ${BADGE_CLASSES[dm.tone]}`}
-                          >
-                            {dm.symbol}
+                    {overSummary && (
+                      <div className="my-3 rounded-[10px] border border-[var(--border)] bg-[var(--surface-muted)] px-3.5 py-2.5 text-[12px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold tracking-[0.06em] text-[var(--text-primary)] uppercase">
+                            End of Over {overSummary.displayOverNumber}
                           </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+                          <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+                            {overTeamName ? `${overTeamName} ` : ''}
+                            {overSummary.endScoreRuns}/{overSummary.endScoreWickets}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[var(--text-secondary)] tabular-nums">
+                          {overSummary.totalRuns} {overSummary.totalRuns === 1 ? 'run' : 'runs'} •{' '}
+                          {overSummary.wickets} {overSummary.wickets === 1 ? 'wicket' : 'wickets'}
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-1" aria-hidden="true">
+                          {overSummary.deliveries.map((d) => {
+                            const dm = getDeliveryMarker(d);
+                            return (
+                              <span
+                                key={`${d.matchId}-${d.seq}-ov`}
+                                className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 font-display text-[11px] font-bold tabular-nums ${BADGE_CLASSES[dm.tone]}`}
+                              >
+                                {dm.symbol}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-                <DeliveryRow
-                  ball={ball}
-                  bowlerName={bowlerName}
-                  batterName={batterName}
-                  showConnector={index < newestFirst.length - 1}
-                  isAnimated={ball.seq === lastAnimatedSeq}
-                  isExpanded={expandedSeq === ball.seq}
-                  onToggleExpand={handleToggleExpand}
-                  onReactInChat={onReactInChat}
-                />
-              </li>
-            );
-          })}
-        </ol>
-      )}
+                    <DeliveryRow
+                      ball={ball}
+                      bowlerName={bowlerName}
+                      batterName={batterName}
+                      showConnector={index < newestFirst.length - 1}
+                      isAnimated={ball.seq === lastAnimatedSeq}
+                      isExpanded={expandedSeq === ball.seq}
+                      onToggleExpand={handleToggleExpand}
+                      onReactInChat={onReactInChat}
+                    />
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {hasEarlier ? (
+            <div className="mt-3 border-t border-[var(--border)] pt-3 text-center">
+              {historyError && (
+                <p role="alert" className="mb-2 text-sm">
+                  Earlier balls couldn’t load. Please try again.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadEarlier()}
+                disabled={loadingEarlier}
+                className="min-h-11 w-full rounded-lg border border-[var(--border)] px-4 text-sm font-semibold hover:bg-[var(--surface-hover)] sm:w-auto"
+              >
+                {loadingEarlier ? 'Loading earlier balls…' : 'Load earlier balls'}
+              </button>
+            </div>
+          ) : history && newestFirst.length > 0 && filter === 'all' ? (
+            <p className="mt-3 border-t border-[var(--border)] pt-3 text-center text-xs text-[var(--text-secondary)]">
+              Start of innings
+            </p>
+          ) : null}
+        </div>
+      </div>
     </section>
   );
 }

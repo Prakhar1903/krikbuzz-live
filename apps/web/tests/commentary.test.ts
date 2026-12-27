@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { CurrentOverStrip } from '../src/components/matches/CurrentOverStrip';
 import { MatchNavigation } from '../src/components/matches/MatchNavigation';
 import { describe, expect, it } from 'vitest';
-import { matchesCommentaryFilter } from '../src/components/matches/CommentaryFeed';
+import { CommentaryFeed, matchesCommentaryFilter } from '../src/components/matches/CommentaryFeed';
 import { buildMatchWebSocketUrl, parseWsMessage, validateCommentaryPage } from '../src/services/matchSocket';
 import type { PublicBall, ScorecardResponse, WsCommentaryUpdatedFrame } from '../src/types/liveMatch';
 import { buildCompletedOverSummaryMap, formatFactualCommentary } from '../src/utils/deliveryFormat';
@@ -475,4 +475,22 @@ it('links only the mounted match panel and announces unread sections', () => {
   expect(html).toContain('aria-controls="tabpanel-live"');
   expect(html).toContain('Fan Chat, 2 unread messages');
   expect(html).toContain('Recap, new innings recap available');
+});
+
+it.each([25, 26])('renders only the latest 20 commentary deliveries at sequence %i', edge => {
+  const html = renderToStaticMarkup(createElement(CommentaryFeed, {
+    matchId: 'demo',
+    cycleId: 'cycle-1',
+    deliveriesOldestFirst: Array.from({ length: edge }, (_, i) =>
+      makeBall({ seq: i + 1, label: `Delivery-${i + 1}-label` })),
+    playerNamesById: new Map(),
+    battingTeamByInnings: new Map(),
+  }));
+  expect(new Set(html.match(/Delivery-\d+-label/g)).size).toBe(20);
+  expect(html).toContain(`Delivery-${edge}-label`);
+  expect(html).toContain(`Delivery-${edge - 19}-label`);
+  expect(html).not.toContain(`Delivery-${edge - 20}-label`);
+  expect(html).toContain('Load earlier balls');
+  expect(html).toMatch(/role="region" aria-label="Ball-by-ball commentary" tabindex="0"/i);
+  expect(html).not.toContain('Jump to live');
 });

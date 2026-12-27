@@ -1,6 +1,7 @@
 import type { LiveDeliveryMoment } from '../../utils/liveDeliveryMoment';
 
 const LABELS = {
+  milestone: 'TEAM',
   four: 'FOUR',
   six: 'SIX',
   wicket: 'WICKET',
@@ -24,7 +25,7 @@ export function LiveMomentCue({
         compact ? 'kb-live-moment--compact' : ''
       } ${stage ? 'kb-live-moment--stage' : ''}`}
     >
-      {!compact && (
+      {!compact && moment.kind !== 'milestone' && (
         <svg
           className="kb-live-moment__mark"
           width="26"
@@ -47,7 +48,7 @@ export function LiveMomentCue({
         </svg>
       )}
       <span className="kb-live-moment__label">
-        {compact && moment.kind === 'wicket' ? 'WKT' : LABELS[moment.kind]}
+        {moment.kind === 'milestone' ? `TEAM ${Math.floor(moment.ball.scoreAfter.runs / 50)*50}` : compact && moment.kind === 'wicket' ? 'WKT' : LABELS[moment.kind]}
       </span>
       {moment.annotation && (
         <span className="kb-live-moment__annotation">

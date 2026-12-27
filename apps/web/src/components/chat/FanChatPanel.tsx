@@ -16,6 +16,7 @@ import { ChatMatchPulse } from './ChatMatchPulse';
 import { ChatMessageList } from './ChatMessageList';
 
 export interface FanChatPanelProps {
+  readonly sheet?: boolean;
   readonly chat: ReturnType<typeof useFanChat>;
   readonly connectionStatus: ConnectionStatus;
   readonly isAuthenticated: boolean;
@@ -31,6 +32,7 @@ export interface FanChatPanelProps {
 }
 
 export function FanChatPanel({
+  sheet,
   chat,
   connectionStatus,
   isAuthenticated,
@@ -79,7 +81,7 @@ export function FanChatPanel({
     if (didRevealOnEntryRef.current) return;
     didRevealOnEntryRef.current = true;
     const el = panelRef.current;
-    if (!el || typeof window === 'undefined') return;
+    if (!el || el.closest('dialog') || typeof window === 'undefined') return;
     requestAnimationFrame(() => {
       const rect = el.getBoundingClientRect();
       if (rect.bottom > window.innerHeight) {
@@ -155,6 +157,7 @@ export function FanChatPanel({
     >
       <section
         aria-label="Fan Chat conversation"
+        style={sheet ? { height: 'min(74dvh, 660px)', minHeight: 0 } : undefined}
         className="surface-card flex h-[calc(100dvh-148px)] min-h-[380px] max-h-[680px] flex-col overflow-hidden lg:h-[calc(100dvh-210px)] lg:min-h-[440px] lg:max-h-[700px]"
       >
         <ChatHeader
@@ -236,7 +239,7 @@ export function FanChatPanel({
         />
       </section>
 
-      <ChatMatchPulse
+      {!sheet && <ChatMatchPulse
         scorecard={scorecard}
         liveOverlay={liveOverlay}
         feedDeliveries={feedDeliveries}
@@ -246,7 +249,7 @@ export function FanChatPanel({
         isAuthenticated={isAuthenticated}
         onReactToLatestBall={handleSelectBall}
         onOpenPredictions={onOpenPredictions}
-      />
+      />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import type { PublicBall } from '../types/liveMatch';
 
-export type LiveDeliveryMomentKind = 'four' | 'six' | 'wicket';
+export type LiveDeliveryMomentKind = 'four' | 'six' | 'wicket' | 'milestone';
 
 export interface LiveDeliveryMoment {
   readonly id: string;
@@ -35,6 +35,10 @@ export interface LiveMomentObservation {
 export function classifyLiveDelivery(ball: PublicBall): Omit<LiveDeliveryMoment, 'id'> | null {
   if (ball.isWicket) {
     return { kind: 'wicket', ball, annotation: null };
+  }
+  const landmark = Math.floor(ball.scoreAfter.runs / 50) * 50;
+  if (landmark > 0 && ball.scoreAfter.runs - ball.totalRuns < landmark) {
+    return { kind:'milestone', ball, annotation:null };
   }
   if (ball.boundary === 6) {
     return {

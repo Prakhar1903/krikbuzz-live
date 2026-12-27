@@ -92,7 +92,7 @@
 
   /* Layout */
   --container-max: 1260px;
-  --header-height: 68px;
+  --header-height: 64px;
 }
 
 @media (prefers-color-scheme: dark) {
