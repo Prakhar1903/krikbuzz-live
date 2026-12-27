@@ -59,3 +59,39 @@ it('keeps authenticated, API, mutation and external requests outside the worker'
   handlers.fetch!({ request: new Request(url), respondWith });
   expect(respondWith).toHaveBeenCalledOnce();
 });
+
+it('serves /index.html network-first when online and falls back to cached shell offline', async () => {
+  const handlers: Record<string, (event: unknown) => void> = {};
+  const self = {
+    location: { origin: 'https://test.example' },
+    addEventListener: (name: string, fn: (event: unknown) => void) => { handlers[name] = fn; },
+  };
+  let online = true;
+  const freshHtml = { ok: true, source: 'network' };
+  const cachedHtml = { ok: true, source: 'cache' };
+  runInNewContext(readFileSync('sw/sw.js', 'utf8'), {
+    self,
+    URL,
+    version: 'test',
+    files: ['/index.html', '/assets/app.js'],
+    caches: { match: async () => cachedHtml },
+    fetch: async () => {
+      if (!online) throw new Error('offline');
+      return freshHtml;
+    },
+  });
+
+  const responses: Promise<unknown>[] = [];
+  handlers.fetch!({
+    request: new Request('https://test.example/index.html'),
+    respondWith: (p: Promise<unknown>) => responses.push(p),
+  });
+  expect(await responses[0]).toBe(freshHtml);
+
+  online = false;
+  handlers.fetch!({
+    request: new Request('https://test.example/index.html'),
+    respondWith: (p: Promise<unknown>) => responses.push(p),
+  });
+  expect(await responses[1]).toBe(cachedHtml);
+});

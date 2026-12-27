@@ -28,13 +28,28 @@ self.addEventListener('activate', event => {
   })());
 });
 
+async function networkFirstShell(req, path) {
+  try {
+    const res = await fetch(req);
+    if (res && res.ok) return res;
+  } catch {
+    // Offline or network error falls back to the cached shell below.
+  }
+  const hit = await caches.match(path, { cacheName: shell });
+  return hit || fetch(req);
+}
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin || req.headers.has('authorization')) return;
   const path = req.mode === 'navigate' && url.pathname === '/' ? '/index.html' : url.pathname;
   if (!allowed.has(path) || (url.search && path !== '/index.html')) return;
-  event.respondWith(caches.match(path, { cacheName: shell }).then(hit => hit || fetch(req)));
+  event.respondWith(
+    path === '/index.html'
+      ? networkFirstShell(req, path)
+      : caches.match(path, { cacheName: shell }).then(hit => hit || fetch(req)),
+  );
 });
 
 function sanitizeLocalRoute(rawUrl) {
