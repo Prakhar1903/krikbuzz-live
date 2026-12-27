@@ -53,22 +53,25 @@ export function LiveBatters({
   );
   const bowlerStats = innings.bowlingScorecard.find((b) => b.playerId === innings.currentBowler.id);
 
+  // Keep rows in batting order when strike rotates. A new batter may lack figures.
+  const battingOrder = (stats: typeof strikerStats) =>
+    stats ? innings.battingScorecard.indexOf(stats) : innings.battingScorecard.length;
   const activeBatters = [
     { ref: innings.striker, stats: strikerStats, onStrike: true },
     { ref: innings.nonStriker, stats: nonStrikerStats, onStrike: false },
-  ];
+  ].sort((a, b) => battingOrder(a.stats) - battingOrder(b.stats));
 
   return (
     <section
       aria-labelledby="at-the-crease-heading"
       className="surface-card min-w-0 overflow-hidden text-sm tabular-nums"
     >
-      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--border)] px-3 py-3 sm:px-5">
+      <div className="grid grid-cols-[1fr_auto] items-center gap-1 border-b border-[var(--border)] px-3 py-2 sm:flex sm:flex-wrap sm:justify-between sm:px-5 sm:py-3">
         <h2 id="at-the-crease-heading" className="font-display text-lg uppercase tracking-wide">
           At the crease
         </h2>
         {freeHitPending && <strong className="text-[var(--warning)]">Free hit</strong>}
-        <span className="text-xs text-[var(--text-secondary)]">
+        <span className="col-span-full text-xs text-[var(--text-secondary)]">
           Partnership ·{' '}
           {formatPartnershipText(innings.currentPartnership.runs, innings.currentPartnership.balls)}
         </span>
