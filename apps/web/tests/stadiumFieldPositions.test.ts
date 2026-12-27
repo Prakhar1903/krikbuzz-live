@@ -125,3 +125,13 @@ describe('computeFieldParticipants', () => {
     expect(bowler.stats.lines[0]).toContain('1/14 (2.0 ov)');
   });
 });
+
+it('uses the recorded participants for a previous innings replay', () => {
+  const players = computeFieldParticipants({ ...LIVE_BASE, battingTeam: 'Australia' }, makeScorecard(48), {
+    innings: 2, batterId: 'AUS-03', nonStrikerId: 'AUS-04', bowlerId: 'IND-07',
+    isLegal: true, scoreAfter: { runs: 42, wickets: 1, overs: '6.0', legalBalls: 36 },
+  }, new Map([['AUS-03', 'Replay batter']]));
+  expect(players.find(p => p.role === 'striker')).toMatchObject({ id: 'AUS-03', name: 'Replay batter', kit: 'australia' });
+  expect(players.find(p => p.role === 'non_striker')?.id).toBe('AUS-04');
+  expect(players.find(p => p.role === 'bowler')?.id).toBe('IND-07');
+});

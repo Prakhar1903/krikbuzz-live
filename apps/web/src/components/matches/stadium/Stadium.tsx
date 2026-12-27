@@ -26,7 +26,7 @@ function Tier({
   }, [map, repeats]);
   return (
     <mesh position={[0, y + h / 2, 0]}>
-      <cylinderGeometry args={[top, bottom, h, 144, 1, true]} />
+      <cylinderGeometry args={[top, bottom, h, 96, 1, true]} />
       <meshBasicMaterial side={DoubleSide} map={map} />
     </mesh>
   );
@@ -127,7 +127,7 @@ export const Stadium = memo(function Stadium() {
     <>
       <group scale={[m.groundRadiusX / m.groundRadiusZ, 1, 1]}>
         <mesh rotation-x={-Math.PI / 2}>
-          <circleGeometry args={[65, 160]} />
+          <circleGeometry args={[65, 96]} />
           <meshBasicMaterial map={grass} />
         </mesh>
         <Tier bottom={63} top={63.3} y={0} h={0.38} paint={ribbon} repeats={64} />

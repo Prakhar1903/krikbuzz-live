@@ -1,4 +1,4 @@
-import type { ScorecardResponse } from '../../../types/liveMatch';
+import type { PublicBall, ScorecardResponse } from '../../../types/liveMatch';
 import type { StadiumLiveState } from './useStadiumLiveState';
 
 export type FieldRole =
@@ -87,24 +87,31 @@ const POST_POWERPLAY_FIELDER_SLOTS: ReadonlyArray<{
 export function computeFieldParticipants(
   live: StadiumLiveState,
   scorecard: ScorecardResponse | null,
+  replay?: Pick<PublicBall, "batterId" | "nonStrikerId" | "bowlerId" | "innings" | "scoreAfter" | "isLegal"> | null,
+  names?: ReadonlyMap<string, string>,
 ): readonly FieldParticipant[] {
   const innings = scorecard?.currentInnings ?? null;
   const battingKit = resolveTeamKit(live.battingTeam);
   const bowlingKit: TeamKit = battingKit === 'india' ? 'australia' : 'india';
 
-  const strikerId = innings?.striker?.id ?? 'BAT-1';
-  const strikerName = innings?.striker?.name ?? 'Striker';
-  const nonStrikerId = innings?.nonStriker?.id ?? 'BAT-2';
-  const nonStrikerName = innings?.nonStriker?.name ?? 'Non-Striker';
-  const bowlerId = innings?.currentBowler?.id ?? 'BOWL-1';
-  const bowlerName = innings?.currentBowler?.name ?? 'Bowler';
-
-  const battingCard = innings?.battingScorecard ?? [];
-  const bowlingCard = innings?.bowlingScorecard ?? [];
+  const card = replay && replay.innings !== innings?.inningsNumber
+    ? scorecard?.completedInnings.find(row => row.inningsNumber === replay.innings)
+    : innings;
+  const battingCard = card?.battingScorecard ?? [];
+  const bowlingCard = card?.bowlingScorecard ?? [];
+  const strikerId = replay?.batterId ?? innings?.striker?.id ?? 'BAT-1';
+  const nonStrikerId = replay?.nonStrikerId ?? innings?.nonStriker?.id ?? 'BAT-2';
+  const bowlerId = replay?.bowlerId ?? innings?.currentBowler?.id ?? 'BOWL-1';
+  const batterName = (id: string) => names?.get(id) ?? battingCard.find(row => row.playerId === id)?.name ?? id;
+  const strikerName = replay ? batterName(strikerId) : innings?.striker?.name ?? 'Striker';
+  const nonStrikerName = replay ? batterName(nonStrikerId) : innings?.nonStriker?.name ?? 'Non-Striker';
+  const bowlerName = replay
+    ? names?.get(bowlerId) ?? bowlingCard.find(row => row.playerId === bowlerId)?.name ?? bowlerId
+    : innings?.currentBowler?.name ?? 'Bowler';
 
   const batterStats = (id: string, roleLabel: string): PlayerStatsSnapshot => {
     const row = battingCard.find((b) => b.playerId === id);
-    if (!row) return { kind: 'batter', lines: [roleLabel] };
+    if (replay || !row) return { kind: 'batter', lines: [roleLabel] };
     return {
       kind: 'batter',
       lines: [
@@ -116,7 +123,7 @@ export function computeFieldParticipants(
 
   const bowlerStats = (id: string, roleLabel: string): PlayerStatsSnapshot => {
     const row = bowlingCard.find((b) => b.playerId === id);
-    if (!row) return { kind: 'bowler', lines: [roleLabel] };
+    if (replay || !row) return { kind: 'bowler', lines: [roleLabel] };
     return {
       kind: 'bowler',
       lines: [
@@ -126,7 +133,8 @@ export function computeFieldParticipants(
     };
   };
 
-  const isPowerplay = (innings?.legalBalls ?? 0) < POWERPLAY_LEGAL_BALLS;
+  const beforeDelivery = replay ? replay.scoreAfter.legalBalls - Number(replay.isLegal) : innings?.legalBalls ?? 0;
+  const isPowerplay = beforeDelivery < POWERPLAY_LEGAL_BALLS;
   const fielderSlots = isPowerplay ? POWERPLAY_FIELDER_SLOTS : POST_POWERPLAY_FIELDER_SLOTS;
 
   // Build 10 supporting bowling-side players (1 wicketkeeper + 9 fielders)

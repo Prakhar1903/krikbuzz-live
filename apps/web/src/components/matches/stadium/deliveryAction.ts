@@ -608,13 +608,15 @@ export interface PlaybackClockState {
   rate: 0.5 | 1;
 }
 
-export function advancePlaybackClock(state: PlaybackClockState, deltaSec: number): void {
-  if (!state.active || state.paused) return;
+export function advancePlaybackClock(state: PlaybackClockState, deltaSec: number): boolean {
+  if (!state.active || state.paused) return false;
   const clampedDelta = Math.max(0, Math.min(0.1, deltaSec));
   state.elapsedSec = Math.min(DELIVERY_DURATION_SEC, state.elapsedSec + clampedDelta * state.rate);
   if (state.elapsedSec >= DELIVERY_DURATION_SEC) {
     state.active = false;
+    return true;
   }
+  return false;
 }
 
 export type CelebrationEvent = 'FOUR' | 'SIX' | 'WICKET';

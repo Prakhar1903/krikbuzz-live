@@ -1,14 +1,31 @@
 import type { LiveScoreOverlay } from '../../utils/liveMatchReducer';
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  Component,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { resolveCelebrationEvent, type CelebrationEvent } from './stadium/deliveryAction';
 import { computeFieldParticipants, type FieldParticipant } from './stadium/fieldPositions';
 import { ScoreboardOverlay } from './stadium/ScoreboardOverlay';
-import { StadiumCanvas } from './stadium/StadiumCanvas';
+
 import { StadiumControls } from './stadium/StadiumControls';
 import { getStadiumLiveState } from './stadium/useStadiumLiveState';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import type { ConnectionStatus, PublicBall, ScorecardResponse } from '../../types/liveMatch';
+import { buildStadiumHighlights, selectDirectorPreset } from '../../utils/stadiumHighlights';
 import type { CameraCommand } from '../../utils/stadiumPresets';
+
+// Avoid downloading the renderer on devices that need the 2D fallback.
+const StadiumCanvas = lazy(() =>
+  import('./stadium/StadiumCanvas').then((module) => ({
+    default: module.StadiumCanvas,
+  })),
+);
 
 class SceneBoundary extends Component<{ children: ReactNode; onLost: () => void }> {
   override state = { failed: false };
@@ -27,6 +44,8 @@ export default function StadiumView(props: {
   matchId: string;
   cycleId: string | null;
   liveDeliveries: readonly PublicBall[];
+  cycleBalls: readonly PublicBall[];
+  playerNames: ReadonlyMap<string, string>;
   lastAnimatedSeq: number | null;
   scorecard: ScorecardResponse;
   liveOverlay: LiveScoreOverlay | null;
@@ -34,6 +53,9 @@ export default function StadiumView(props: {
 }) {
   const reducedMotion = useReducedMotion();
   const [command, send] = useState<CameraCommand>({ preset: 'broadcast', action: 'preset' });
+  const [directorEnabled, setDirectorEnabled] = useState(false);
+  const [highlightsOpen, setHighlightsOpen] = useState(false);
+  const [activeHighlightIndex, setActiveHighlightIndex] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [showPlayers, setShowPlayers] = useState(true);
   const [showLabels, setShowLabels] = useState(false);
@@ -55,22 +77,33 @@ export default function StadiumView(props: {
       }
     : live;
   const participants = useMemo(
-    () => computeFieldParticipants(live, props.scorecard),
-    [live, props.scorecard],
+    () =>
+      computeFieldParticipants(
+        { ...live, battingTeam: display.battingTeam },
+        props.scorecard,
+        replayBall,
+        props.playerNames,
+      ),
+    [live, display.battingTeam, props.scorecard, replayBall, props.playerNames],
   );
   const [celebration, setCelebration] = useState<CelebrationEvent | null>(null);
   const celebratedSeqRef = useRef<number | null>(null);
+  const activeBall = replayBall ?? live.lastBall;
+  const activeSeq = activeBall?.seq;
   useEffect(() => {
-    const activeBall = replayBall ?? live.lastBall;
     if (!activeBall) {
       setCelebration(null);
       return;
     }
     if (!replayBall) {
       if (props.connectionStatus !== 'live' || props.lastAnimatedSeq !== activeBall.seq) {
+        setCelebration(null);
         return;
       }
-      if (celebratedSeqRef.current === activeBall.seq) return;
+      if (celebratedSeqRef.current === activeBall.seq) {
+        setCelebration(null);
+        return;
+      }
       celebratedSeqRef.current = activeBall.seq;
     }
     const event = resolveCelebrationEvent(activeBall);
@@ -81,15 +114,97 @@ export default function StadiumView(props: {
     setCelebration(event);
     const timer = setTimeout(() => setCelebration(null), 2200);
     return () => clearTimeout(timer);
-  }, [replayBall, replayNonce, live.lastBall, props.connectionStatus, props.lastAnimatedSeq]);
+  }, [
+    activeSeq,
+    replayBall,
+    replayNonce,
+    replayBall ? null : props.connectionStatus,
+    replayBall ? null : props.lastAnimatedSeq,
+  ]);
   const replayDeliveries = useMemo(
     () =>
       props.liveDeliveries
-        .filter((d) => d.matchId === props.matchId && (!props.cycleId || d.cycleId === props.cycleId))
+        .filter(
+          (d) => d.matchId === props.matchId && (!props.cycleId || d.cycleId === props.cycleId),
+        )
         .slice(-12)
         .reverse(),
     [props.liveDeliveries, props.matchId, props.cycleId],
   );
+  const liveHighlights = useMemo(() => {
+    const bySeq = new Map<number, PublicBall>();
+    for (const ball of [...props.cycleBalls, ...props.liveDeliveries]) {
+      if (ball.matchId === props.matchId && ball.cycleId === props.cycleId)
+        bySeq.set(ball.seq, ball);
+    }
+    return buildStadiumHighlights([...bySeq.values()], props.scorecard.result, props.playerNames);
+  }, [
+    props.cycleBalls,
+    props.liveDeliveries,
+    props.matchId,
+    props.cycleId,
+    props.scorecard.result,
+    props.playerNames,
+  ]);
+
+  const [playlist, setPlaylist] = useState<typeof liveHighlights | null>(null);
+  const highlights = playlist ?? liveHighlights;
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [finished, setFinished] = useState(false);
+
+  function selectMoment(index: number, continuous: boolean) {
+    const target = highlights[index];
+    if (!target) return;
+    setPlaylist(highlights);
+    setActiveHighlightIndex(index);
+    setAutoPlay(continuous);
+    setFinished(false);
+    setReplayBall(target.ball);
+    setReplayPaused(false);
+    setReplayNonce((n) => n + 1);
+  }
+
+  function clearPlaylist() {
+    setPlaylist(null);
+    setActiveHighlightIndex(null);
+    setAutoPlay(false);
+    setFinished(false);
+  }
+
+  // Clear stale replay/highlight playback cleanly on cycle rollover
+  useEffect(() => {
+    setReplayBall(null);
+    clearPlaylist();
+    setReplayRate(1);
+    setReplayPaused(false);
+  }, [props.cycleId]);
+
+  // 13.1 Optional Broadcast Director camera auto-framing
+  useEffect(() => {
+    if (!directorEnabled || reducedMotion) return;
+    const active = replayBall ?? live.lastBall;
+    if (!active) return;
+    if (
+      !replayBall &&
+      (props.connectionStatus !== 'live' || props.lastAnimatedSeq !== active.seq)
+    ) {
+      return;
+    }
+    const nextPreset = selectDirectorPreset(active, Boolean(replayBall));
+    send((prev) =>
+      prev.preset === nextPreset && prev.action === 'preset'
+        ? prev
+        : { preset: nextPreset, action: 'preset' },
+    );
+  }, [
+    directorEnabled,
+    reducedMotion,
+    replayBall,
+    replayNonce,
+    live.lastBall,
+    props.connectionStatus,
+    props.lastAnimatedSeq,
+  ]);
   const selectedPlayer = useMemo(
     () => participants.find((p) => p.id === selectedPlayerId) ?? null,
     [participants, selectedPlayerId],
@@ -133,7 +248,9 @@ export default function StadiumView(props: {
       }
     >
       <div
-        className={'relative min-h-0 ' + (expanded ? 'flex-1' : 'h-[360px] sm:h-[430px] lg:h-[540px]')}
+        className={
+          'relative min-h-0 ' + (expanded ? 'flex-1' : 'h-[360px] sm:h-[430px] lg:h-[540px]')
+        }
       >
         {supported === null ? (
           <p role="status" className="p-5 text-white">
@@ -141,26 +258,47 @@ export default function StadiumView(props: {
           </p>
         ) : supported ? (
           <SceneBoundary onLost={onLost}>
-            <StadiumCanvas
-              command={command}
-              reducedMotion={reducedMotion}
-              live={live}
-              display={display}
-              onLost={onLost}
-              participants={participants}
-              animateSeq={props.connectionStatus === 'live' ? props.lastAnimatedSeq : null}
-              replayBall={replayBall}
-              replayNonce={replayNonce}
-              replayPaused={replayPaused}
-              replayRate={replayRate}
-              celebration={celebration}
-              showPlayers={showPlayers}
-              showLabels={showLabels}
-              selectedId={selectedPlayerId}
-              onSelect={(p: FieldParticipant) =>
-                setSelectedPlayerId((prev) => (prev === p.id ? null : p.id))
+            <Suspense
+              fallback={
+                <p role="status" className="p-5 text-white">
+                  Loading 3D pitch…
+                </p>
               }
-            />
+            >
+              <StadiumCanvas
+                command={command}
+                reducedMotion={reducedMotion}
+                onManualCamera={() => setDirectorEnabled(false)}
+                live={live}
+                display={display}
+                onLost={onLost}
+                participants={participants}
+                animateSeq={props.connectionStatus === 'live' ? props.lastAnimatedSeq : null}
+                replayBall={replayBall}
+                onReplayComplete={() => {
+                  if (
+                    autoPlay &&
+                    activeHighlightIndex !== null &&
+                    activeHighlightIndex + 1 < highlights.length
+                  ) {
+                    selectMoment(activeHighlightIndex + 1, true);
+                  } else {
+                    setFinished(true);
+                    setAutoPlay(false);
+                  }
+                }}
+                replayNonce={replayNonce}
+                replayPaused={replayPaused}
+                replayRate={replayRate}
+                celebration={celebration}
+                showPlayers={showPlayers}
+                showLabels={showLabels}
+                selectedId={selectedPlayerId}
+                onSelect={(p: FieldParticipant) =>
+                  setSelectedPlayerId((prev) => (prev === p.id ? null : p.id))
+                }
+              />
+            </Suspense>
           </SceneBoundary>
         ) : (
           <div className="h-full grid place-content-center text-center text-slate-200 text-xs">
@@ -190,7 +328,7 @@ export default function StadiumView(props: {
           live={display}
           status={props.connectionStatus}
           replayBall={replayBall}
-          replayRate={replayRate}
+          replayRate={reducedMotion ? 1 : replayRate}
           celebration={celebration}
           reducedMotion={reducedMotion}
         />
@@ -225,10 +363,26 @@ export default function StadiumView(props: {
       </div>
       {(supported || expanded) && (
         <StadiumControls
+          reducedMotion={reducedMotion}
           command={command}
-          send={send}
+          send={(nextCmd) => {
+            setDirectorEnabled(false);
+            send(nextCmd);
+          }}
           expanded={expanded}
           toggle={toggle}
+          directorEnabled={directorEnabled}
+          onToggleDirector={() => setDirectorEnabled((v) => !v)}
+          highlightsOpen={highlightsOpen}
+          onToggleHighlights={() => setHighlightsOpen((v) => !v)}
+          highlights={highlights}
+          activeHighlightIndex={activeHighlightIndex}
+          finished={finished}
+          onPlayHighlights={() => {
+            setReplayRate(reducedMotion ? 1 : 0.5);
+            selectMoment(0, !reducedMotion);
+          }}
+          onSelectHighlight={(idx) => selectMoment(idx, autoPlay)}
           showPlayers={showPlayers}
           onTogglePlayers={() => setShowPlayers((v) => !v)}
           showLabels={showLabels}
@@ -242,18 +396,21 @@ export default function StadiumView(props: {
           replayPaused={replayPaused}
           replayRate={replayRate}
           onStartReplay={(ball) => {
+            clearPlaylist();
             setReplayBall(ball);
             setReplayPaused(false);
             setReplayNonce((n) => n + 1);
           }}
           onTogglePause={() => setReplayPaused((p) => !p)}
           onResetReplay={() => {
+            setFinished(false);
             setReplayPaused(false);
             setReplayNonce((n) => n + 1);
           }}
           onToggleRate={() => setReplayRate((r) => (r === 1 ? 0.5 : 1))}
           onReturnToLive={() => {
             setReplayBall(null);
+            clearPlaylist();
             setReplayPaused(false);
             setReplayRate(1);
           }}

@@ -1,7 +1,6 @@
-import { memo, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
-import { Vector3, type Group } from 'three';
+import { CanvasTexture, SRGBColorSpace, Vector3, type Group } from 'three';
 import type { FieldParticipant } from './fieldPositions';
 import {
   DELIVERY_DURATION_SEC,
@@ -16,6 +15,38 @@ import {
 import { EQUIP_MATS, HAIR_MATS, KIT_MATS, PLAYER_GEOS, SKIN_TONES } from './playerAssets';
 
 const tmpHandVec = new Vector3();
+
+function PlayerLabelSprite({ text }: { text: string }) {
+  const map = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 56;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'rgba(4, 15, 33, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(4, 4, 248, 48, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '600 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 128, 29, 232);
+    const tex = new CanvasTexture(canvas);
+    tex.colorSpace = SRGBColorSpace;
+    return tex;
+  }, [text]);
+
+  useEffect(() => () => map.dispose(), [map]);
+
+  return (
+    <sprite position={[0, 2.08, 0]} scale={[2.6, 0.56, 1]}>
+      <spriteMaterial map={map} transparent depthWrite={false} />
+    </sprite>
+  );
+}
 
 function hashPhase(id: string): number {
   let h = 0;
@@ -414,13 +445,9 @@ export const CricketPlayer = memo(function CricketPlayer({
 
       {/* Optional subtle nameplate / position label */}
       {(showLabel || isSelected) && (
-        <Html position={[0, 2.05, 0]} center distanceFactor={28}>
-          <div className="pointer-events-none select-none whitespace-nowrap rounded bg-[#040f21]/85 px-1.5 py-0.5 text-[10px] font-medium text-white shadow ring-1 ring-white/20">
-            {participant.jerseyNumber > 0 ? `#${participant.jerseyNumber} ` : ''}
-            {participant.shortLabel}
-            <span className="ml-1 text-[9px] text-slate-300">· {participant.positionLabel}</span>
-          </div>
-        </Html>
+        <PlayerLabelSprite
+          text={`${participant.jerseyNumber > 0 ? `#${participant.jerseyNumber} ` : ''}${participant.shortLabel} · ${participant.positionLabel}`}
+        />
       )}
     </group>
   );

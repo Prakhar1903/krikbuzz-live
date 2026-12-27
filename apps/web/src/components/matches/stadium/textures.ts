@@ -25,62 +25,62 @@ function noise(seed: number) {
 }
 
 export function lawn() {
-  return texture(1536, 1536, (c) => {
+  return texture(1024, 1024, (c) => {
     const rand = noise(203);
     for (let i = 0; i < 24; i++) {
       c.fillStyle = i % 2 ? '#357943' : '#478848';
-      c.fillRect(i * 64, 0, 64, 1536);
+      c.fillRect(i * (1024 / 24), 0, Math.ceil(1024 / 24), 1024);
     }
-    for (let i = 0; i < 90000; i++) {
+    for (let i = 0; i < 22000; i++) {
       c.fillStyle = rand() > 0.5 ? '#ffffff10' : '#00180522';
-      c.fillRect(rand() * 1536, rand() * 1536, 2, 3);
+      c.fillRect(rand() * 1024, rand() * 1024, 2, 2);
     }
     // Broad tonal variation breaks up the uniform mowing stripes.
     for (const [x, y] of [
-      [370, 410],
-      [1190, 410],
-      [370, 1160],
-      [1190, 1160],
+      [246, 273],
+      [793, 273],
+      [246, 773],
+      [793, 773],
     ]) {
-      const light = c.createRadialGradient(x!, y!, 0, x!, y!, 570);
+      const light = c.createRadialGradient(x!, y!, 0, x!, y!, 380);
       light.addColorStop(0, '#d5ffd432');
       light.addColorStop(1, '#d5ffd400');
       c.fillStyle = light;
-      c.fillRect(0, 0, 1536, 1536);
+      c.fillRect(0, 0, 1024, 1024);
     }
-    const shade = c.createRadialGradient(768, 768, 0, 768, 768, 770);
+    const shade = c.createRadialGradient(512, 512, 0, 512, 512, 514);
     shade.addColorStop(0, '#ccff8433');
     shade.addColorStop(0.78, '#043b1808');
     shade.addColorStop(1, '#001621aa');
     c.fillStyle = shade;
-    c.fillRect(0, 0, 1536, 1536);
+    c.fillRect(0, 0, 1024, 1024);
     c.strokeStyle = '#ffffffad';
     c.lineWidth = 2;
-    c.setLineDash([7, 10]);
+    c.setLineDash([5, 7]);
     c.beginPath();
-    c.roundRect(488, 328, 560, 880, 280);
+    c.roundRect(325, 218, 374, 588, 186);
     c.stroke();
     c.setLineDash([]);
     c.strokeStyle = '#fcffdd';
-    c.lineWidth = 4;
+    c.lineWidth = 3;
     c.beginPath();
-    c.arc(768, 768, 730, 0, Math.PI * 2);
+    c.arc(512, 512, 486, 0, Math.PI * 2);
     c.stroke();
   });
 }
 
 export function wicketStrip() {
-  return texture(256, 1024, (c) => {
+  return texture(256, 512, (c) => {
     const rand = noise(50);
     c.fillStyle = '#c5ab79';
-    c.fillRect(0, 0, 256, 1024);
-    for (let i = 0; i < 15000; i++) {
+    c.fillRect(0, 0, 256, 512);
+    for (let i = 0; i < 6500; i++) {
       c.fillStyle = rand() > 0.5 ? '#51280922' : '#ffefcc44';
-      c.fillRect(256 * rand(), 1024 * rand(), 4, rand() * 10);
+      c.fillRect(256 * rand(), 512 * rand(), 4, rand() * 6);
     }
-    for (const y of [95, 929]) {
+    for (const y of [48, 464]) {
       c.fillStyle = '#7a4a2222';
-      for (let i = 0; i < 90; i++) c.fillRect(64 + rand() * 128, y + rand() * 68 - 34, 10, 7);
+      for (let i = 0; i < 70; i++) c.fillRect(64 + rand() * 128, y + rand() * 36 - 18, 10, 5);
     }
   });
 }
@@ -153,27 +153,27 @@ export function ribbon() {
 }
 
 export function skyline() {
-  return texture(2048, 1024, (c) => {
+  return texture(1024, 512, (c) => {
     const rand = noise(76);
-    const g = c.createLinearGradient(0, 0, 0, 1024);
+    const g = c.createLinearGradient(0, 0, 0, 512);
     g.addColorStop(0, '#03091e');
     g.addColorStop(0.65, '#132b5b');
     g.addColorStop(1, '#9d77aa');
     c.fillStyle = g;
-    c.fillRect(0, 0, 2048, 1024);
-    for (let i = 0; i < 400; i++) {
+    c.fillRect(0, 0, 1024, 512);
+    for (let i = 0; i < 240; i++) {
       c.fillStyle = '#ffffff99';
-      c.fillRect(rand() * 2048, rand() * 850, 2, 2);
+      c.fillRect(rand() * 1024, rand() * 425, 1.5, 1.5);
     }
-    for (let x = 0; x < 2048; x += 32) {
-      const y = 685 + rand() * 245;
+    for (let x = 0; x < 1024; x += 18) {
+      const y = 342 + rand() * 122;
       c.fillStyle = '#101e3c';
-      c.fillRect(x, y, 30, 350);
-      for (let j = y + 6; j < 1024; j += 10)
-        for (let k = 4; k < 28; k += 7) {
+      c.fillRect(x, y, 16, 175);
+      for (let j = y + 4; j < 512; j += 6)
+        for (let k = 2; k < 15; k += 4) {
           if (rand() > 0.65) {
             c.fillStyle = rand() > 0.5 ? '#ffda91' : '#91cdff';
-            c.fillRect(x + k, j, 4, 5);
+            c.fillRect(x + k, j, 2.5, 3);
           }
         }
     }

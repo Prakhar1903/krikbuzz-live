@@ -251,3 +251,11 @@ describe('Session 9.3 deliveryAction', () => {
     expect(resolveCelebrationEvent(null)).toBeNull();
   });
 });
+
+it('signals completion once per highlight and never during pause', () => {
+  const clock: PlaybackClockState = { active: true, paused: true, elapsedSec: DELIVERY_DURATION_SEC - 0.04, rate: 0.5 };
+  expect(advancePlaybackClock(clock, 0.1)).toBe(false);
+  clock.paused = false;
+  expect(advancePlaybackClock(clock, 0.1)).toBe(true);
+  expect(advancePlaybackClock(clock, 0.1)).toBe(false);
+});
