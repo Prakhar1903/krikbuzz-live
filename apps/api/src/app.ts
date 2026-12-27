@@ -35,7 +35,9 @@ import {
   createLeaderboardService,
   type LeaderboardService,
 } from './modules/leaderboard/index.js';
+import { createAchievementsRouter } from './modules/achievements/achievements.routes.js';
 import { createMatchesRouter } from './modules/matches/matches.routes.js';
+import { createPlayersRouter } from './modules/players/index.js';
 import { createInningsSummaryRouter } from './modules/innings-summary/index.js';
 import { createPushRouter } from './modules/push/index.js';
 import {
@@ -234,6 +236,19 @@ export function createApp({
       authenticate,
       authRateLimiter,
     ),
+  );
+
+  app.use(
+    '/api/matches/:id/players',
+    createPlayersRouter({ pool }),
+  );
+
+  app.use(
+    '/api/matches/:id/achievements',
+    createAchievementsRouter({
+      pool,
+      authenticate,
+    }),
   );
 
   app.use(
