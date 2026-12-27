@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { Award } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import type { PersonalLeaderboardStats } from '../../types/predictions';
 import { Skeleton } from '../common/Skeleton';
@@ -48,6 +50,18 @@ export function PredictionStats({ stats, loading }: PredictionStatsProps) {
       aria-label="Personal prediction statistics"
       className="surface-card overflow-hidden"
     >
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-muted)]/60 px-4 py-2 sm:px-5">
+        <span className="text-[11.5px] font-bold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          Your match progress
+        </span>
+        <Link
+          to="/account"
+          className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--primary)] hover:underline"
+        >
+          <Award size={13} aria-hidden="true" />
+          Streaks &amp; achievements →
+        </Link>
+      </div>
       <div className="grid grid-cols-2 gap-px bg-[var(--border)] sm:grid-cols-4 [&>div]:bg-[var(--surface)]">
         <div className="px-4 py-3.5 sm:px-5">
           <p className="font-display text-[28px] font-bold leading-none text-[var(--text-primary)] tabular-nums sm:text-[32px]">

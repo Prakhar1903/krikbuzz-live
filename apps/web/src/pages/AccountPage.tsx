@@ -1,151 +1,216 @@
-import { ArrowLeft, LogOut, Mail, Shield, User } from 'lucide-react';
+import { DEMO_MATCH_ID } from '@krikbuzz/shared';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, LogOut, Shield, Monitor, Sun, Moon, Ticket } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { FanAchievementsCard } from '../components/achievements/FanAchievementsCard';
+import { PredictionHistory } from '../components/predictions/PredictionHistory';
+import { WicketPushToggle } from '../components/matches/WicketPushToggle';
 import { Button } from '../components/common/Button';
 import { AppLayout } from '../components/layout/AppLayout';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
+import { useWicketPush } from '../hooks/useWicketPush';
+import { fetchPersonalLeaderboardStats } from '../services/leaderboard';
+import { fetchPredictionState } from '../services/predictions';
+import type { PersonalLeaderboardStats, PredictionStateResponse } from '../types/predictions';
 import { getInitials } from '../utils/format';
 
-export function AccountPage() {
+function Passport({ token }: { token: string }) {
   const { user, logout } = useAuth();
-  const { preference, resolvedTheme, setThemePreference } = useTheme();
+  const { preference, setThemePreference } = useTheme();
   const navigate = useNavigate();
-
+  const [stats, setStats] = useState<PersonalLeaderboardStats | null | undefined>();
+  const [history, setHistory] = useState<PredictionStateResponse>();
+  const [retry, setRetry] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine);
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
+  const push = useWicketPush({
+    matchId: DEMO_MATCH_ID,
+    token,
+    userId: user?.id ?? null,
+    isAuthenticated: true,
+    isOnline: online,
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { token, signal: controller.signal };
+    setFailed(false);
+    const onError = () => {
+      if (!controller.signal.aborted) setFailed(true);
+    };
+    void fetchPersonalLeaderboardStats(DEMO_MATCH_ID, options)
+      .then((d) => {
+        if (!controller.signal.aborted) setStats(d.me);
+      })
+      .catch(onError);
+    void fetchPredictionState(DEMO_MATCH_ID, options)
+      .then((d) => {
+        if (!controller.signal.aborted) setHistory(d);
+      })
+      .catch(onError);
+    return () => controller.abort();
+  }, [token, retry, online]);
   if (!user) return null;
-
-  const initials = getInitials(user.name);
-
-  const handleSignOut = () => {
-    logout();
-    navigate('/', { replace: true });
-  };
-
+  const loading = stats === undefined && !failed;
   return (
     <AppLayout>
-      <div className="container-shell max-w-[780px] py-7 sm:py-10">
-        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <Link
-              to="/"
-              className="mb-2 inline-flex min-h-[28px] items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <ArrowLeft size={15} aria-hidden="true" />
-              Back to Match Centre
-            </Link>
-            <h1 className="font-display text-[30px] leading-none font-extrabold text-[var(--text-primary)] uppercase sm:text-[34px]">
-              My Account
-            </h1>
-          </div>
-
-          <Button variant="danger" size="md" onClick={handleSignOut}>
-            <LogOut size={16} aria-hidden="true" />
+      <div className="mx-auto max-w-[1080px] space-y-5 px-4 py-5 sm:px-7 sm:py-8">
+        <div className="flex items-center justify-between gap-2">
+          <Link to="/" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold">
+            <ArrowLeft size={16} />
+            Match Centre
+          </Link>
+          <Button
+            variant="danger"
+            size="md"
+            onClick={() => {
+              logout();
+              navigate('/', { replace: true });
+            }}
+          >
+            <LogOut size={16} />
             Sign out
           </Button>
         </div>
-
-        <div className="animate-page-enter space-y-5">
-          {/* Identity card */}
-          <section className="surface-card p-5 sm:p-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-4">
-                <div
-                  aria-hidden="true"
-                  className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[14px] bg-[var(--navy)] font-display text-[26px] font-extrabold tracking-[0.04em] text-[#c5f64a]"
-                >
-                  {initials}
-                </div>
-                <div className="min-w-0">
-                  <h2 className="truncate text-[20px] font-semibold text-[var(--text-primary)]">
-                    {user.name}
-                  </h2>
-                  <p className="truncate text-[14px] text-[var(--text-secondary)]">{user.email}</p>
-                </div>
-              </div>
-
-              <span className="inline-flex w-fit items-center gap-1.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-muted)] px-2.5 py-1 text-[12px] font-semibold tracking-[0.06em] text-[var(--text-secondary)] uppercase">
-                {user.role === 'admin' ? (
-                  <Shield size={13} aria-hidden="true" className="text-[var(--primary)]" />
-                ) : (
-                  <User size={13} aria-hidden="true" />
-                )}
-                {user.role}
-              </span>
-            </div>
-
-            <dl className="mt-6 divide-y divide-[var(--border)] border-t border-[var(--border)] text-[14px]">
-              <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <dt className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                  <User size={14} aria-hidden="true" />
-                  Display name
-                </dt>
-                <dd className="font-medium text-[var(--text-primary)]">{user.name}</dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <dt className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                  <Mail size={14} aria-hidden="true" />
-                  Email address
-                </dt>
-                <dd className="font-medium text-[var(--text-primary)]">{user.email}</dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <dt className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                  <Shield size={14} aria-hidden="true" />
-                  Account role
-                </dt>
-                <dd className="font-medium capitalize text-[var(--text-primary)]">{user.role}</dd>
-              </div>
-            </dl>
-          </section>
-
-          {/* Appearance preference */}
-          <section className="surface-card p-5 sm:p-6">
-            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">Appearance</h2>
-            <p className="mt-1 text-[13.5px] text-[var(--text-secondary)]">
-              Choose how Krikbuzz Live looks on this browser. System follows your device setting
-              (currently {resolvedTheme}).
-            </p>
+        <section className="kb-arena overflow-hidden rounded-3xl border border-white/15 text-white shadow-lg">
+          <div className="flex items-center justify-between gap-3 px-5 pt-5 sm:px-8">
+            <h1 className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.18em] text-[#c5f64a]">
+              <Ticket size={19} />
+              Fan passport
+            </h1>
+            <span className="rounded-full border border-white/25 bg-white/5 px-3 py-1 text-xs capitalize">
+              {user.role}
+            </span>
+          </div>
+          <div className="flex items-center gap-4 px-5 py-7 sm:px-8 sm:py-10">
             <div
-              role="radiogroup"
-              aria-label="Theme preference"
-              className="mt-4 grid grid-cols-3 gap-2 sm:max-w-[360px]"
+              aria-hidden="true"
+              className="grid size-14 shrink-0 place-items-center rounded-2xl border border-white/30 bg-blue-600 font-display text-2xl font-bold sm:size-20 sm:text-4xl"
             >
-              {(['system', 'light', 'dark'] as const).map((option) => {
-                const selected = preference === option;
-                return (
-                  <button
-                    key={option}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => setThemePreference(option)}
-                    className={`min-h-[40px] rounded-[var(--radius-control)] border text-[13.5px] font-semibold capitalize transition-colors cursor-pointer ${
-                      selected
-                        ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]'
-                        : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {option}
-                  </button>
-                );
-              })}
+              {getInitials(user.name)}
             </div>
-          </section>
-
-          {user.role === 'admin' && (
-            <section className="flex flex-wrap items-center gap-3">
-              <Link
-                to="/admin"
-                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--primary)] px-4 text-[14px] font-semibold text-[var(--primary-contrast)] transition-colors hover:bg-[var(--primary-hover)]"
-              >
-                <Shield size={15} aria-hidden="true" />
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <h2 className="font-display text-3xl font-bold leading-tight sm:text-5xl">
+                {user.name}
+              </h2>
+              <p className="mt-1 text-xs text-slate-300 sm:text-sm">{user.email}</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 divide-x divide-white/15 border-t border-dashed border-white/30 bg-[#061126]/65 py-4">
+            {[
+              ['Rank', stats?.rank ? '#' + stats.rank : '—'],
+              ['Points', stats?.points ?? 0],
+              [
+                'Accuracy',
+                !stats || stats.accuracy === null ? '—' : Number(stats.accuracy.toFixed(1)) + '%',
+              ],
+            ].map(([label, value]) => (
+              <div key={label} className="text-center">
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-300 sm:text-xs">
+                  {label}
+                </p>
+                <strong className="font-display text-3xl tabular-nums text-[#c5f64a]">
+                  {loading ? '…' : stats === undefined ? '—' : value}
+                </strong>
+              </div>
+            ))}
+          </div>
+        </section>
+        {failed && (
+          <p role="alert" className="text-sm">
+            Some prediction data could not load.{' '}
+            <button className="min-h-11 underline" onClick={() => setRetry((n) => n + 1)}>
+              Retry stats
+            </button>
+          </p>
+        )}
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-5">
+            <FanAchievementsCard token={token} matchId={DEMO_MATCH_ID} />
+            {history ? (
+              <PredictionHistory
+                recentResults={history.recentResults}
+                currentCycleNumber={history.cycleNumber}
+              />
+            ) : (
+              !failed && <p role="status">Loading picks…</p>
+            )}
+          </div>
+          <div className="min-w-0 space-y-5">
+            <section className="surface-card p-5">
+              <h2 className="font-semibold">Appearance</h2>
+              <fieldset className="mt-4 grid grid-cols-3 gap-2">
+                <legend className="sr-only">Theme preference</legend>
+                {(['system', 'light', 'dark'] as const).map((option, i) => {
+                  const Icon = [Monitor, Sun, Moon][i]!;
+                  return (
+                    <label key={option} className="cursor-pointer">
+                      <input
+                        className="peer sr-only"
+                        type="radio"
+                        name="theme"
+                        checked={option === preference}
+                        onChange={() => setThemePreference(option)}
+                      />
+                      <span className="flex flex-col items-center gap-2 rounded-xl border border-[var(--border)] p-2 text-xs font-semibold capitalize peer-checked:border-[var(--primary)] peer-checked:bg-[var(--primary-soft)] peer-focus-visible:outline-2">
+                        <span
+                          className="grid h-9 w-full place-items-center rounded-lg border border-slate-500/30"
+                          style={{
+                            background: [
+                              'linear-gradient(120deg,#f1f5f9 50%,#152748 50%)',
+                              '#f1f5f9',
+                              '#152748',
+                            ][i],
+                          }}
+                        >
+                          <Icon size={19} className={i === 2 ? 'text-white' : 'text-blue-600'} />
+                        </span>
+                        {option}
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+            </section>
+            <section className="surface-card p-5">
+              <div className="relative flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold">Wicket alerts</h2>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {push.status === 'subscribed' ? 'On for this device' : 'Manage this device'}
+                  </p>
+                </div>
+                <WicketPushToggle push={push} />
+              </div>
+            </section>
+            <Link
+              to="/?tab=predictions"
+              className="flex min-h-12 items-center justify-center rounded-xl bg-[var(--primary)] font-semibold text-[var(--primary-contrast)]"
+            >
+              Predict the next over →
+            </Link>
+            {user.role === 'admin' && (
+              <Link to="/admin" className="flex gap-2">
+                <Shield size={16} />
                 Open Admin Panel
               </Link>
-            </section>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </AppLayout>
   );
+}
+export function AccountPage() {
+  const { user, token } = useAuth();
+  return user && token ? <Passport key={user.id} token={token} /> : null;
 }
